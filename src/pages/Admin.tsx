@@ -3696,7 +3696,7 @@ function PromosTab() {
     discount_type: "percentage", discount_value: "", minimum_spend: "",
     minimum_hours: "", max_discount_amount: "", usage_limit: "", per_user_limit: "", expiry_date: "",
     valid_days: [] as number[], valid_time_start: "", valid_time_end: "",
-    exact_hours: "", staff_only: false,
+    exact_hours: "", staff_only: false, extra_rate: "", extra_time_start: "", extra_time_end: "",
   });
 
   const openEdit = (p: any) => {
@@ -3715,6 +3715,9 @@ function PromosTab() {
       valid_time_end: p.valid_time_end ?? "",
       exact_hours: p.exact_hours != null ? String(p.exact_hours) : "",
       staff_only: !!p.staff_only,
+      extra_rate: p.extra_rate != null ? String(p.extra_rate) : "",
+      extra_time_start: p.extra_time_start ?? "",
+      extra_time_end: p.extra_time_end ?? "",
     });
   };
 
@@ -3736,6 +3739,9 @@ function PromosTab() {
         valid_time_end: editForm.valid_time_end || null,
         exact_hours: editForm.exact_hours ? parseFloat(editForm.exact_hours) : null,
         staff_only: editForm.staff_only,
+        extra_rate: editForm.extra_rate !== "" ? parseFloat(editForm.extra_rate) : null,
+        extra_time_start: editForm.extra_time_start || null,
+        extra_time_end: editForm.extra_time_end || null,
       },
     }); } catch { return; } // the error toast says why; the dialog stays open
     setEditTarget(null);
@@ -4071,6 +4077,30 @@ function PromosTab() {
               <Switch checked={editForm.staff_only} onCheckedChange={(v) => setEditForm({ ...editForm, staff_only: v })} />
               Staff only — can only be applied from the admin dashboard, not online
             </label>
+            {editForm.staff_only && (
+              <div className="space-y-2 rounded-md border border-border p-3">
+                <div>
+                  <Label>Second rate <span className="text-muted-foreground font-normal">(optional)</span></Label>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    A per-hour price for other hours, e.g. STUDENT 20% off 10:00–17:00 and $14.20/hr 17:00–02:00. A booking across both gets each price for its own hours. Leave blank for none.
+                  </p>
+                </div>
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="space-y-1.5">
+                    <Label>Rate ($/hr)</Label>
+                    <Input type="number" step="0.01" min="0" value={editForm.extra_rate} onChange={(e) => setEditForm({ ...editForm, extra_rate: e.target.value })} placeholder="e.g. 14.20" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>From</Label>
+                    <Input type="time" value={editForm.extra_time_start} onChange={(e) => setEditForm({ ...editForm, extra_time_start: e.target.value })} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Until</Label>
+                    <Input type="time" value={editForm.extra_time_end} onChange={(e) => setEditForm({ ...editForm, extra_time_end: e.target.value })} />
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           <DialogFooter className="flex-shrink-0">
@@ -4132,7 +4162,15 @@ function promoTypeLabel(p: any) {
   return p.staff_only ? `${base} · Staff only` : base;
 }
 
+// The code's value, plus its second rate when it has one (e.g. "20% · $14.20/hr 17:00–02:00").
 function promoValueLabel(p: any) {
+  const main = promoMainValueLabel(p);
+  return p.extra_rate != null && p.extra_time_start && p.extra_time_end
+    ? `${main} · $${Number(p.extra_rate).toFixed(2)}/hr ${p.extra_time_start}–${p.extra_time_end}`
+    : main;
+}
+
+function promoMainValueLabel(p: any) {
   const v = Number(p.discount_value);
   if (p.discount_type === "percentage") return `${v}%`;
   if (p.discount_type === "package_price") return `$${v.toFixed(2)}${p.exact_hours ? ` for ${p.exact_hours}h` : ""}`;

@@ -249,9 +249,9 @@ export function useDeleteBooking() {
 // crosses a peak/off-peak boundary. Query key buckets durationSeconds to
 // the nearest 5s so the live elapsed-seconds ticker doesn't refetch every
 // single second.
-// mode "self_practice" prices with the configured self-practice codes
-// (normal price wherever none applies) — uncoveredMinutes says how much.
-export type PricingMode = "time_of_day" | "self_practice" | "custom";
+// mode "self_practice" prices with the configured self-practice codes, "student" with the
+// STUDENT code (normal price wherever none applies) — uncoveredMinutes says how much.
+export type PricingMode = "time_of_day" | "self_practice" | "student" | "custom";
 
 export interface ClosePreview {
   mode: PricingMode;
@@ -326,7 +326,7 @@ export function useBookNowPreview(
   });
 }
 
-export function useSessionPreviewCost(startedAt: string | null, durationSeconds: number, enabled: boolean, mode: "time_of_day" | "self_practice" = "time_of_day") {
+export function useSessionPreviewCost(startedAt: string | null, durationSeconds: number, enabled: boolean, mode: Exclude<PricingMode, "custom"> = "time_of_day") {
   const bucket = Math.floor(durationSeconds / 5);
   return useQuery({
     queryKey: ["session-preview-cost", startedAt, bucket, mode],
@@ -867,6 +867,9 @@ export function useAdminPromoCodes(filter: "default" | "all" = "all") {
         minimum_hours: p.minimum_hours ?? null,
         exact_hours: p.exact_hours ?? null,
         staff_only: p.staff_only === true,
+        extra_rate: p.extra_rate ?? null,
+        extra_time_start: p.extra_time_start ?? null,
+        extra_time_end: p.extra_time_end ?? null,
       }));
       setCache(cacheKey, data);
       return data;

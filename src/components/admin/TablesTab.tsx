@@ -74,16 +74,22 @@ const formatDuration = (totalSeconds: number) => {
 };
 
 const PRICING_LABELS: Record<PricingMode, string> = {
-  time_of_day: "Time-of-day pricing",
+  time_of_day: "Current Rate",
   self_practice: "Self-practice",
+  student: "Student rate",
   custom: "Custom rate",
 };
 
-/** Time-of-day / Self-practice for everyone; Custom rate only when `allowCustom`. */
+// Modes with their own set price: no member perks, no promo code (D2).
+const isSetPriceMode = (m: PricingMode) => m === "self_practice" || m === "student";
+// The mode a price preview is asked for (a custom rate is flat and needs none).
+const previewMode = (m: PricingMode): Exclude<PricingMode, "custom"> => (m === "custom" ? "time_of_day" : m);
+
+/** Current / Self-practice / Student for everyone; Custom rate only when `allowCustom`. */
 function PricingModePicker({ value, onChange, allowCustom }: { value: PricingMode; onChange: (m: PricingMode) => void; allowCustom: boolean }) {
-  const modes: PricingMode[] = allowCustom ? ["time_of_day", "self_practice", "custom"] : ["time_of_day", "self_practice"];
+  const modes: PricingMode[] = allowCustom ? ["time_of_day", "self_practice", "student", "custom"] : ["time_of_day", "self_practice", "student"];
   return (
-    <div className={`grid gap-2 ${allowCustom ? "grid-cols-3" : "grid-cols-2"}`}>
+    <div className={`grid gap-2 ${allowCustom ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"}`}>
       {modes.map((m) => (
         <Button key={m} type="button" size="sm" variant={value === m ? "default" : "outline"} onClick={() => onChange(m)}>
           {PRICING_LABELS[m]}
@@ -96,6 +102,7 @@ function PricingModePicker({ value, onChange, allowCustom }: { value: PricingMod
 const PRICING_HELP: Record<PricingMode, string> = {
   time_of_day: "Charged at the rates set in Settings → Pricing, split correctly wherever the price changes.",
   self_practice: "Charged at the self-practice rate set in Marketing → Promos. No member perks. Any time no self-practice rate covers is charged at the normal price.",
+  student: "Charged at the STUDENT code's rates in Marketing → Promos, each for its own hours. No member perks or promo codes. Any time the student rate doesn't cover is charged at the normal price.",
   custom: "One flat hourly rate for the whole session — admin only.",
 };
 
@@ -165,12 +172,12 @@ function NegativeBalanceNotice({ willGoNegative, accountAllowsNegative, isAdminU
 }
 
 /** Member badge tick-boxes — wallet payments only (D11); none with self-practice (D2). */
-function MembershipPerks({ membership, selfPractice, applyDiscount, onApplyDiscount, applyFreeMinutes, onApplyFreeMinutes }: {
-  membership: ActiveMembership | null | undefined; selfPractice: boolean; applyDiscount: boolean; onApplyDiscount: (v: boolean) => void; applyFreeMinutes: boolean; onApplyFreeMinutes: (v: boolean) => void;
+function MembershipPerks({ membership, noPerksBecause, applyDiscount, onApplyDiscount, applyFreeMinutes, onApplyFreeMinutes }: {
+  membership: ActiveMembership | null | undefined; noPerksBecause: string | null; applyDiscount: boolean; onApplyDiscount: (v: boolean) => void; applyFreeMinutes: boolean; onApplyFreeMinutes: (v: boolean) => void;
 }) {
   if (!membership) return null;
-  if (selfPractice) {
-    return <p className="rounded-md border border-border px-3 py-2 text-xs text-muted-foreground">Self-practice pricing — member perks don't apply.</p>;
+  if (noPerksBecause) {
+    return <p className="rounded-md border border-border px-3 py-2 text-xs text-muted-foreground">{noPerksBecause} — member perks don't apply.</p>;
   }
   return (
     <div className="space-y-1.5 rounded-md border border-border px-3 py-2">
@@ -311,7 +318,7 @@ function DeviceControlPanel({ hardwareId }: { hardwareId: string | null }) {
 export default function TablesTab() {
   const { data: tables, startTimer, stopTimer, setMaintenance, setBulkMaintenance } = useAdminTables();
   const bulkSchedule = useBulkScheduleMaintenance();
-  const { controlDevices, pending: bulkPowerPending } = useBulkDeviceControl();
+  const { controlDevices, clearOverrides, pending: bulkPowerPending } = useBulkDeviceControl();
   const { data: bookings } = useAdminLiveBookings();
   const { data: walkinSessions = [] } = useActiveWalkinSessions();
   const [selectedTables, setSelectedTables] = useState<Set<string>>(new Set());
@@ -607,6 +614,26 @@ export default function TablesTab() {
                     disabled={bulkPowerPending}
                   >
                     {bulkPowerPending ? <Loader2 className="mr-2 h-3 w-3 animate-spin" /> : <PowerOff className="mr-2 h-3 w-3" />} Turn OFF
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={async () => {
+                      const hwIds = (tables || []).filter(t => selectedTables.has(t.id) && t.hardware_id).map(t => t.hardware_id);
+                      if (hwIds.length === 0) {
+                        toast({ title: "No linked chips in selection", description: "None of the selected tables have hardware linked.", variant: "destructive" });
+                        return;
+                      }
+                      const { total, failed } = await clearOverrides(hwIds);
+                      toast({
+                        title: failed > 0 ? `Set ${total - failed}/${total} table(s) to AUTO` : `Set ${total} table(s) to AUTO`,
+                        variant: failed > 0 ? "destructive" : undefined,
+                      });
+                      setSelectedTables(new Set());
+                    }}
+                    disabled={bulkPowerPending}
+                  >
+                    {bulkPowerPending ? <Loader2 className="mr-2 h-3 w-3 animate-spin" /> : <RotateCcw className="mr-2 h-3 w-3" />} AUTO
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => setSelectedTables(new Set())} disabled={setBulkMaintenance.isPending}>
                     <X className="h-3 w-3" />
@@ -1040,9 +1067,9 @@ function OpenTableDialog({ table, nextBooking, maintenance, isAdminUser, pending
   useEffect(() => {
     if (tableId) { setMode("time_of_day"); setRateInput(""); }
   }, [tableId]);
-  const { data: preview } = useSessionPreviewCost(minuteNowISO(), 60, !!table && mode !== "custom", mode === "self_practice" ? "self_practice" : "time_of_day");
+  const { data: preview } = useSessionPreviewCost(minuteNowISO(), 60, !!table && mode !== "custom", previewMode(mode));
   const rateNow = preview?.segments?.[0]?.hourlyRate;
-  const noSelfPracticeRate = mode === "self_practice" && (preview?.uncoveredMinutes ?? 0) > 0;
+  const noSetRate = isSetPriceMode(mode) && (preview?.uncoveredMinutes ?? 0) > 0;
   const customRate = parseFloat(rateInput) || 0;
 
   return (
@@ -1066,8 +1093,8 @@ function OpenTableDialog({ table, nextBooking, maintenance, isAdminUser, pending
           {mode !== "custom" && typeof rateNow === "number" && (
             <p className="text-sm">Rate right now: <strong>${rateNow.toFixed(2)}/hr</strong></p>
           )}
-          {noSelfPracticeRate && (
-            <p className="text-xs text-amber-500">No self-practice rate is set for right now — this time will be charged at the normal price.</p>
+          {noSetRate && (
+            <p className="text-xs text-amber-500">No {mode === "student" ? "student" : "self-practice"} rate is set for right now — this time will be charged at the normal price.</p>
           )}
           {mode === "custom" && (
             <Input type="number" step="0.01" min="0" placeholder="Hourly rate" value={rateInput} onChange={(e) => setRateInput(e.target.value)} />
@@ -1093,7 +1120,7 @@ function RunningCost({ table, seconds }: { table: TableRow; seconds: number }) {
   const mode: PricingMode = table.pricing_mode || "time_of_day";
   const minute = Math.floor(seconds / 60) * 60;
   const startedISO = table.timer_started_at ? new Date(table.timer_started_at).toISOString() : null;
-  const { data: preview } = useSessionPreviewCost(startedISO, minute, mode !== "custom" && minute > 0, mode === "self_practice" ? "self_practice" : "time_of_day");
+  const { data: preview } = useSessionPreviewCost(startedISO, minute, mode !== "custom" && minute > 0, previewMode(mode));
   const flat = (rate: number) => Math.round((seconds / 3600) * rate * 100) / 100;
   const estimate = mode === "custom" ? flat(Number(table.hourly_rate) || 0) : (minute === 0 ? 0 : preview?.total ?? flat(Number(table.hourly_rate) || 0));
   return (
@@ -1180,7 +1207,7 @@ function CloseTableDialog({
   // real close: time (split at every price change), member free minutes then
   // discount (wallet only, never self-practice), staff discount, F&B, cash/PayNow
   // rounding. So the total and the balance warning match the actual charge.
-  const selfPractice = pricingMode === "self_practice";
+  const selfPractice = isSetPriceMode(pricingMode);
   const discountPct = Math.min(100, Math.max(0, parseFloat(discountInput) || 0));
   const { data: bill } = useClosePreview(closeTarget, seconds, {
     pricingMode, hourlyRate: pricingMode === "custom" ? customRate : 0, paymentMethod, customerId,
@@ -1319,7 +1346,7 @@ function CloseTableDialog({
             <PricingModePicker value={pricingMode} onChange={setPricingMode} allowCustom={allowCustom} />
             <p className="text-xs text-muted-foreground">{PRICING_HELP[pricingMode]}</p>
             {selfPractice && (bill?.uncoveredMinutes ?? 0) > 0 && (
-              <p className="text-xs text-amber-500">{bill!.uncoveredMinutes} min of this session had no self-practice rate set — charged at the normal price.</p>
+              <p className="text-xs text-amber-500">{bill!.uncoveredMinutes} min of this session had no {pricingMode === "student" ? "student" : "self-practice"} rate set — charged at the normal price.</p>
             )}
             {pricingMode === "custom" && (
               isAdminUser
@@ -1393,7 +1420,7 @@ function CloseTableDialog({
               />
               <MembershipPerks
                 membership={activeMembership}
-                selfPractice={selfPractice}
+                noPerksBecause={selfPractice ? PRICING_LABELS[pricingMode] : null}
                 applyDiscount={applyMembershipDiscount}
                 onApplyDiscount={setApplyMembershipDiscount}
                 applyFreeMinutes={applyMembershipFreeMinutes}
@@ -1476,8 +1503,8 @@ function BookNowDialog({
       setDurationInput("60");
       // Every booking starts on time-of-day pricing (split correctly across
       // any price change in the window); custom rates are admin-only.
-      // Added time keeps self-practice if that's how the booking was priced.
-      setPricingMode(follows?.pricingMode === "self_practice" ? "self_practice" : "time_of_day");
+      // Added time keeps self-practice or the student rate if that's how the booking was priced.
+      setPricingMode(follows?.pricingMode === "self_practice" || follows?.pricingMode === "student" ? follows.pricingMode : "time_of_day");
       setRateInput("");
       setDiscountInput("0");
       setDiscountReason("");
@@ -1510,7 +1537,7 @@ function BookNowDialog({
   const table = tables.find((tb) => tb.id === bookTarget);
   const durationMinutes = Math.max(0, parseInt(durationInput, 10) || 0);
   const customRate = Math.max(0, parseFloat(rateInput) || 0);
-  const selfPracticeMode = pricingMode === "self_practice";
+  const setPriceMode = isSetPriceMode(pricingMode);
 
   const discountPct = Math.min(100, Math.max(0, parseFloat(discountInput) || 0));
   // The duration/pricing a code was applied for. The effect above clears the code one render after
@@ -1531,7 +1558,7 @@ function BookNowDialog({
   const priceLoading = !bill || !!bill.error;
   const gross = bill?.grossAmount ?? 0;
   // A typed self-practice code (staff-only, per hour) counts as self-practice too.
-  const selfPractice = selfPracticeMode || (!!appliedPromo && appliedPromo.discount_type === "hourly_rate" && !!appliedPromo.staff_only);
+  const selfPractice = setPriceMode || (!!appliedPromo && appliedPromo.discount_type === "hourly_rate" && !!appliedPromo.staff_only);
 
   const handleApplyPromo = async () => {
     if (!promoInput.trim() || !bookTarget || durationMinutes < 15) return;
@@ -1710,8 +1737,8 @@ function BookNowDialog({
             <Label>Pricing</Label>
             <PricingModePicker value={pricingMode} onChange={setPricingMode} allowCustom={isAdminUser} />
             <p className="text-xs text-muted-foreground">{PRICING_HELP[pricingMode]}</p>
-            {selfPracticeMode && (bill?.uncoveredMinutes ?? 0) > 0 && (
-              <p className="text-xs text-amber-500">{bill!.uncoveredMinutes} min of this booking has no self-practice rate set — charged at the normal price.</p>
+            {setPriceMode && (bill?.uncoveredMinutes ?? 0) > 0 && (
+              <p className="text-xs text-amber-500">{bill!.uncoveredMinutes} min of this booking has no {pricingMode === "student" ? "student" : "self-practice"} rate set — charged at the normal price.</p>
             )}
             {pricingMode === "custom" && (
               <Input type="number" step="0.01" min="0" placeholder="Hourly rate" value={rateInput} onChange={(e) => setRateInput(e.target.value)} />
@@ -1776,7 +1803,7 @@ function BookNowDialog({
               <p className="text-xs text-muted-foreground mt-1">Membership saves more than {bill!.promoNotUsed}, so the membership perks are used.</p>
             )}
             {selfPractice && activeMembership && (
-              <p className="text-xs text-muted-foreground mt-1">Self-practice — member perks don't apply.</p>
+              <p className="text-xs text-muted-foreground mt-1">{setPriceMode ? PRICING_LABELS[pricingMode] : "Self-practice code"} — member perks don't apply.</p>
             )}
             {!priceLoading && bill!.discountPct > 0 && (
               <div className="flex items-center justify-between text-emerald-500 text-xs mt-1">
@@ -1794,8 +1821,8 @@ function BookNowDialog({
 
           <div className="space-y-2">
             <Label>Promo Code</Label>
-            {selfPracticeMode ? (
-              <p className="text-xs text-muted-foreground">Not used with self-practice pricing.</p>
+            {setPriceMode ? (
+              <p className="text-xs text-muted-foreground">Not used with {pricingMode === "student" ? "the student rate" : "self-practice pricing"}.</p>
             ) : appliedPromo ? (
               <div className="flex items-center justify-between rounded-md border border-primary/40 bg-primary/5 px-3 py-2 text-sm">
                 <span className="font-medium">
@@ -1887,7 +1914,7 @@ function BookNowDialog({
             />
             <MembershipPerks
               membership={activeMembership}
-              selfPractice={selfPractice}
+              noPerksBecause={selfPractice ? (setPriceMode ? PRICING_LABELS[pricingMode] : "Self-practice code") : null}
               applyDiscount={applyMembershipDiscount}
               onApplyDiscount={setApplyMembershipDiscount}
               applyFreeMinutes={applyMembershipFreeMinutes}

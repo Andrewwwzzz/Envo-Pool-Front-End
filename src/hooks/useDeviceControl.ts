@@ -76,7 +76,21 @@ export function useBulkDeviceControl() {
     }
   }, []);
 
-  return { controlDevices, pending };
+  // Back to AUTO (clears a manual ON/OFF), same endpoint as a table's own AUTO button.
+  const clearOverrides = useCallback(async (hardwareIds: string[]) => {
+    setPending(true);
+    try {
+      const results = await Promise.allSettled(
+        hardwareIds.map((id) => apiFetch(`/api/device-control/clear/${id}`, { method: "POST" }))
+      );
+      const failed = results.filter((r) => r.status === "rejected" || (r.status === "fulfilled" && !r.value.ok)).length;
+      return { total: hardwareIds.length, failed };
+    } finally {
+      setPending(false);
+    }
+  }, []);
+
+  return { controlDevices, clearOverrides, pending };
 }
 
 export function useDeviceControl(hardwareId: string | null | undefined) {
