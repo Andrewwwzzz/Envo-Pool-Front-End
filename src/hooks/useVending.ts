@@ -19,6 +19,7 @@ export interface VendingItem {
   isAlcohol: boolean;
   isSignature: boolean;
   freeDrinkEligible: boolean;
+  rewardEligible?: boolean; // a Free Drink reward can be used on it
   machineOnline: boolean;
 }
 
@@ -26,6 +27,7 @@ export interface VendingMenuData {
   machines: { machineId: string; online: boolean }[];
   items: VendingItem[];
   freeDrink: { hasBenefit: boolean; redeemedToday: boolean };
+  rewardDrinks?: number | null; // Free Drink rewards left; null = unlimited
   pickupCodeMinutes: number;
 }
 
@@ -277,6 +279,29 @@ export function useVendingPurchase() {
     },
     onError: (err: Error) => {
       toast({ title: "Couldn't buy that", description: err.message, variant: "destructive" });
+    },
+  });
+}
+
+// Spend one Free Drink reward on a drink (the server picks the soonest-expiring reward)
+export function useRewardDrink() {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  return useMutation({
+    mutationFn: async (body: { machineId: string; productId: string }) => {
+      const data = await readJson(
+        await apiFetch("/api/vending/reward-drink", { method: "POST", body: JSON.stringify(body) }),
+        "Couldn't use your reward"
+      );
+      return data as { message: string; order: VendingOrder };
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["vending-menu"] });
+      qc.invalidateQueries({ queryKey: ["vending-orders-my"] });
+      qc.invalidateQueries({ queryKey: ["my-rewards"] });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Couldn't use your reward", description: err.message, variant: "destructive" });
     },
   });
 }

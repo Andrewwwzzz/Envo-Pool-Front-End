@@ -24,7 +24,9 @@ const TYPE_LABELS: Record<RewardType, string> = {
   wallet_credit: "Wallet Credit",
   free_item: "Free Item",
   booking_discount: "Booking Discount",
+  free_drink: "Free Drink",
 };
+const typeLabel = (r: any) => (r.freeDrink ? TYPE_LABELS.free_drink : TYPE_LABELS[r.type as RewardType] || r.type);
 
 const REASON_LABELS: Record<RewardReason, string> = {
   reviews: "Reviews",
@@ -97,7 +99,7 @@ export default function CustomerRewardsSection({ userId }: { userId: string }) {
       multiUse: mode !== "single",
       unlimited: mode === "unlimited",
     };
-    if (type !== "free_item") {
+    if (type !== "free_item" && type !== "free_drink") {
       const v = parseFloat(value);
       if (!Number.isFinite(v) || v <= 0) {
         toast({ title: "Invalid value", variant: "destructive" });
@@ -185,7 +187,7 @@ export default function CustomerRewardsSection({ userId }: { userId: string }) {
                         </div>
                       </td>
                       <td className="py-2 pr-4">
-                        <Badge variant="outline" className="capitalize">{TYPE_LABELS[r.type as RewardType] || r.type}</Badge>
+                        <Badge variant="outline" className="capitalize">{typeLabel(r)}</Badge>
                       </td>
                       <td className={`py-2 pr-4 ${deleted ? "line-through" : ""}`}>{r.description}</td>
                       <td className="py-2 pr-4">{fmtDateSG(r.createdAt || r.created_at)}</td>
@@ -260,7 +262,7 @@ export default function CustomerRewardsSection({ userId }: { userId: string }) {
               <DeletedBanner info={getDeletedInfo(detailRecord, customers)} />
               <div className="opacity-70 text-sm space-y-1.5">
                 <div className="flex justify-between gap-3"><span className="text-muted-foreground">Code</span><span className="font-mono text-xs">{detailRecord.code}</span></div>
-                <div className="flex justify-between gap-3"><span className="text-muted-foreground">Type</span><span>{TYPE_LABELS[detailRecord.type as RewardType] || detailRecord.type}</span></div>
+                <div className="flex justify-between gap-3"><span className="text-muted-foreground">Type</span><span>{typeLabel(detailRecord)}</span></div>
                 <div className="flex justify-between gap-3"><span className="text-muted-foreground">Description</span><span>{detailRecord.description || "—"}</span></div>
                 <div className="flex justify-between gap-3"><span className="text-muted-foreground">Issued</span><span>{fmtDateSG(detailRecord.createdAt || detailRecord.created_at)}</span></div>
               </div>
@@ -279,11 +281,18 @@ export default function CustomerRewardsSection({ userId }: { userId: string }) {
           <div className="space-y-4 overflow-y-auto flex-1 min-h-0 pr-1">
             <div className="space-y-2">
               <Label>Type</Label>
-              <Select value={type} onValueChange={(v) => setType(v as RewardType)}>
+              <Select
+                value={type}
+                onValueChange={(v) => {
+                  setType(v as RewardType);
+                  if (v === "free_drink" && !description.trim()) setDescription("Free drink from the vending machine");
+                }}
+              >
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="free_session">Free Session (30 min)</SelectItem>
                   <SelectItem value="wallet_credit">Wallet Credit</SelectItem>
+                  <SelectItem value="free_drink">Free Drink (vending machine)</SelectItem>
                   <SelectItem value="free_item">Free Item</SelectItem>
                   <SelectItem value="booking_discount">Booking Discount</SelectItem>
                 </SelectContent>

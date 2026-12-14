@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { CheckCircle2, CupSoda, Gift, Loader2, Star, Wifi, WifiOff, XCircle, AlertTriangle } from "lucide-react";
 import { CATEGORY_COLORS, CATEGORY_LABELS } from "@/hooks/useFnb";
 import {
-  useVendingMenu, useMyVendingOrders, useVendingOrder, useVendingPurchase,
+  useVendingMenu, useMyVendingOrders, useVendingOrder, useVendingPurchase, useRewardDrink,
   fmtCents, isOrderFinal, vendingImageSrc,
   VendingItem,
 } from "@/hooks/useVending";
@@ -41,7 +41,9 @@ export function OrderProgressDialog({ orderId, onClose }: { orderId: string | nu
 
   const detail = !order ? "Starting…"
     : status === "dispensed" ? "Collect your drink from the machine. Enjoy!"
-    : status === "refunded" ? (order.paymentMethod === "free_membership" ? "Your free drink for today has been given back to you." : `${fmtCents(order.priceCents)} has been returned to your wallet.`)
+    : status === "refunded" ? (order.paymentMethod === "free_membership" ? "Your free drink for today has been given back to you."
+      : order.paymentMethod === "free_reward" ? "Your free drink reward has been given back to you."
+      : `${fmtCents(order.priceCents)} has been returned to your wallet.`)
     : status === "needs_review" ? "The machine didn't confirm the drop. Our staff have been notified and will sort it out — you won't lose your money."
     : status === "sent" ? "The machine is dispensing your drink…"
     : "Sending your order to the machine…";
@@ -71,23 +73,33 @@ export function VendingMenu({ walletBalance }: { walletBalance: number }) {
   const { data: menu, isLoading } = useVendingMenu();
   const { data: orders = [] } = useMyVendingOrders();
   const purchase = useVendingPurchase();
-  const [confirm, setConfirm] = useState<{ item: VendingItem; isFree: boolean } | null>(null);
+  const rewardDrink = useRewardDrink();
+  // reward: spend a Free Drink reward (separate from the membership's daily free drink)
+  const [confirm, setConfirm] = useState<{ item: VendingItem; isFree: boolean; reward?: boolean } | null>(null);
   const [activeOrderId, setActiveOrderId] = useState<string | null>(null);
 
   const items = menu?.items ?? [];
   const anyOnline = (menu?.machines ?? []).some((m) => m.online);
   const freeDrink = menu?.freeDrink;
+  const rewardsLeft = menu?.rewardDrinks; // null = unlimited
+  const hasRewardDrink = rewardsLeft === null || (rewardsLeft ?? 0) > 0;
   // A drink still on its way blocks a second purchase server-side; say so up front.
   const inFlight = orders.find((o) => o.status === "queued" || o.status === "sent");
+  const pending = purchase.isPending || rewardDrink.isPending;
 
   const handleConfirm = () => {
     if (!confirm) return;
+    const done = {
+      onSuccess: (data: { order: { _id: string } }) => setActiveOrderId(data.order._id),
+      onSettled: () => setConfirm(null),
+    };
+    if (confirm.reward) {
+      rewardDrink.mutate({ machineId: confirm.item.machineId, productId: confirm.item.productId }, done);
+      return;
+    }
     purchase.mutate(
       { machineId: confirm.item.machineId, productId: confirm.item.productId, mode: "remote", isFreeRedemption: confirm.isFree },
-      {
-        onSuccess: (data) => setActiveOrderId(data.order._id),
-        onSettled: () => setConfirm(null),
-      }
+      done
     );
   };
 
@@ -104,6 +116,18 @@ export function VendingMenu({ walletBalance }: { walletBalance: number }) {
         <div className="rounded-xl border border-green-500/30 bg-green-500/10 px-4 py-3 flex items-center gap-2">
           <Gift className="h-4 w-4 text-green-400 flex-shrink-0" />
           <p className="text-sm text-green-400"><span className="font-medium">Free drink available today!</span> Tap "Redeem Free" on an eligible item.</p>
+        </div>
+      )}
+
+      {hasRewardDrink && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 flex items-center gap-2">
+          <Gift className="h-4 w-4 text-amber-400 flex-shrink-0" />
+          <p className="text-sm text-amber-300">
+            <span className="font-medium">
+              {rewardsLeft === null ? "You have free drink rewards!" : `You have ${rewardsLeft} free drink reward${rewardsLeft === 1 ? "" : "s"}!`}
+            </span>{" "}
+            Tap "Use reward" on an eligible drink.
+          </p>
         </div>
       )}
 
@@ -145,6 +169,11 @@ export function VendingMenu({ walletBalance }: { walletBalance: number }) {
                         Redeem Free
                       </Button>
                     )}
+                    {hasRewardDrink && item.rewardEligible && (
+                      <Button size="sm" className="w-full bg-amber-500 hover:bg-amber-600 text-amber-950 text-xs" disabled={!!inFlight} onClick={() => setConfirm({ item, isFree: false, reward: true })}>
+                        Use reward
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="outline"
@@ -171,14 +200,18 @@ export function VendingMenu({ walletBalance }: { walletBalance: number }) {
           <div className="py-2">
             <p className="text-foreground font-medium">{confirm?.item.name}</p>
             <p className="text-sm text-muted-foreground mt-1">
-              {confirm?.isFree ? "FREE — membership benefit" : `${confirm ? fmtCents(confirm.item.priceCents) : ""} will be deducted from your wallet`}
+              {confirm?.reward ? "FREE — uses one free drink reward"
+                : confirm?.isFree ? "FREE — membership benefit"
+                : `${confirm ? fmtCents(confirm.item.priceCents) : ""} will be deducted from your wallet`}
             </p>
-            <p className="text-sm text-muted-foreground mt-1">Stand by the machine — it dispenses right after you confirm. If it can't, you're refunded automatically.</p>
+            <p className="text-sm text-muted-foreground mt-1">
+              Stand by the machine — it dispenses right after you confirm. If it can't, {confirm?.reward ? "your reward is given back" : "you're refunded"} automatically.
+            </p>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirm(null)}>Cancel</Button>
-            <Button className="bg-accent text-accent-foreground hover:bg-accent/90" onClick={handleConfirm} disabled={purchase.isPending}>
-              {purchase.isPending ? "Sending…" : "Confirm & Dispense"}
+            <Button className="bg-accent text-accent-foreground hover:bg-accent/90" onClick={handleConfirm} disabled={pending}>
+              {pending ? "Sending…" : "Confirm & Dispense"}
             </Button>
           </DialogFooter>
         </DialogContent>

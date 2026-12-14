@@ -2,7 +2,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { apiFetch } from "@/lib/api";
 
-export type RewardType = "free_session" | "wallet_credit" | "free_item" | "booking_discount";
+// "free_drink" exists only when issuing: the server stores it as a free_item with freeDrink: true
+export type RewardType = "free_session" | "wallet_credit" | "free_item" | "booking_discount" | "free_drink";
 export type RewardReason = "reviews" | "social_follow" | "birthday" | "refund" | "other";
 
 export interface Reward {
@@ -19,6 +20,7 @@ export interface Reward {
   usesAllowed?: number;
   usesRemaining?: number;
   multiUse?: boolean;
+  freeDrink?: boolean; // Free Drink reward — used from the vending menu
   createdAt?: string;
   userId?: string;
 }

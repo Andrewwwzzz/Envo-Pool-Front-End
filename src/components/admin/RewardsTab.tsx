@@ -318,7 +318,9 @@ export default function RewardsTab({
                         </button>
                       </td>
                       <td className="py-2 pr-4">
-                        {r.type === "free_item" && r.description ? (
+                        {r.freeDrink ? (
+                          <Badge variant="outline" className="whitespace-nowrap">Free Drink</Badge>
+                        ) : r.type === "free_item" && r.description ? (
                           // Catalog item names can be long — let them wrap so the row's actions stay on screen.
                           <Badge variant="outline" className="max-w-[12rem] whitespace-normal leading-snug rounded-md">{r.description}</Badge>
                         ) : (
@@ -407,7 +409,7 @@ export default function RewardsTab({
               <DeletedBanner info={getDeletedInfo(detailRecord, customers)} />
               <div className="opacity-70 text-sm space-y-1.5">
                 <Row label="Code" value={detailRecord.code} mono />
-                <Row label="Type" value={TYPE_LABELS[detailRecord.type] || detailRecord.type} />
+                <Row label="Type" value={detailRecord.freeDrink ? "Free Drink" : TYPE_LABELS[detailRecord.type] || detailRecord.type} />
                 <Row label="Value" value={formatValue(detailRecord)} />
                 <Row label="Reason" value={reasonLabel(detailRecord.reason)} />
                 <Row label="Customer" value={`${getUser(detailRecord).name} (${getUser(detailRecord).email || "—"})`} />

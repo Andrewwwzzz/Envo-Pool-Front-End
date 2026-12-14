@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Gift, Copy, Sparkles, Zap, AlertTriangle, Check, Lock, Store, Trophy, History, ShoppingBag } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 import { useToast } from "@/hooks/use-toast";
 import { fmtDateSG } from "@/lib/sgTime";
 import { useProfile } from "@/hooks/useProfile";
@@ -75,6 +76,7 @@ function TableField({ value, onChange }: { value: string; onChange: (v: string) 
 }
 
 export default function DashboardRewards() {
+  const navigate = useNavigate();
   const { toast } = useToast();
   const { data: profile } = useProfile();
   const { data: rewards = [] } = useMyRewards();
@@ -164,6 +166,7 @@ export default function DashboardRewards() {
 
   const isMerchandiseReward = (r: Reward) =>
     r.type === "free_item" &&
+    !r.freeDrink &&
     ((r as any).tangible === true || (r as any).catalogId?.tangible === true) &&
     (r as any).catalogId?.category !== "food_drinks";
 
@@ -345,7 +348,7 @@ export default function DashboardRewards() {
                       <div className="space-y-1">
                         <p className="font-medium">{r.description}</p>
                         <div className="flex items-center gap-2 flex-wrap">
-                          <Badge variant="outline" className="capitalize">{TYPE_LABELS[r.type] || r.type}</Badge>
+                          <Badge variant="outline" className="capitalize">{r.freeDrink ? "Free Drink" : TYPE_LABELS[r.type] || r.type}</Badge>
                           {(r as any).source === "milestone" && <Badge variant="outline" className="bg-amber-500/10 text-amber-400 border-amber-500/30">Milestone</Badge>}
                           {(r as any).source === "points_exchange" && <Badge variant="outline" className="bg-blue-500/10 text-blue-400 border-blue-500/30">Points Shop</Badge>}
                           {expired ? <Badge variant="destructive">Expired</Badge>
@@ -367,7 +370,25 @@ export default function DashboardRewards() {
                     </div>
 
                     {/* ── F&B tangible rewards: "Place Order Now" instead of code ── */}
-                    {membershipReward ? (
+                    {r.freeDrink ? (
+                      /* ── Free Drink: picked on the vending menu ── */
+                      isActive ? (
+                        <div className="rounded-md bg-amber-500/10 border border-amber-500/30 px-3 py-2.5 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Store className="h-4 w-4 text-amber-400 shrink-0" />
+                            <p className="text-xs text-amber-300">Pick any eligible drink — the vending machine drops it.</p>
+                          </div>
+                          <Button size="sm" className="shrink-0" onClick={() => navigate("/dashboard/fnb")}>
+                            Choose drink
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="rounded-md bg-muted/20 border border-border px-3 py-2 text-xs text-muted-foreground flex items-center gap-2">
+                          <Store className="h-3.5 w-3.5 shrink-0" />
+                          {expired ? "This reward has expired." : "Used — enjoy your drink!"}
+                        </div>
+                      )
+                    ) : membershipReward ? (
                       isActive ? (
                         <div className="rounded-md bg-emerald-500/10 border border-emerald-500/30 px-3 py-2.5 flex items-center justify-between gap-3">
                           <div className="flex items-center gap-2 min-w-0">
