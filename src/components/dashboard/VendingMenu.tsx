@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -30,6 +31,16 @@ export function OrderProgressDialog({ orderId, onClose }: { orderId: string | nu
   const { data: order } = useVendingOrder(orderId);
   const status = order?.status;
   const final = isOrderFinal(status);
+
+  // Once it settles, refresh the menu and order list straight away, so "on its
+  // way" clears and the reward / free-drink counts are right without the 15 s wait.
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (!final) return;
+    qc.invalidateQueries({ queryKey: ["vending-orders-my"] });
+    qc.invalidateQueries({ queryKey: ["vending-menu"] });
+    qc.invalidateQueries({ queryKey: ["my-rewards"] });
+  }, [final, qc]);
 
   const icon = !final
     ? <Loader2 className="h-10 w-10 text-accent animate-spin" />
