@@ -192,6 +192,11 @@ function SlotRow({ slot }: { slot: VendingSlot }) {
   const selected = products.find((p) => p._id === productRef);
   const faulty = isSlotFaulty(slot);
   const available = faulty ? 0 : (slot.quantity ?? 0) - (slot.reservedCount ?? 0);
+  const membersSee = faulty
+    ? <span className="text-red-400">{slot.stuckAt ? "set aside (stuck)" : "not for sale (fault)"}</span>
+    : slot.enabled && slot.productRef
+      ? (available > 0 ? <span className="text-green-400">{available} for sale</span> : <span className="text-muted-foreground">sold out</span>)
+      : <span className="text-muted-foreground">hidden</span>;
 
   const save = () => update.mutate({
     machineId: slot.machineId,
@@ -220,14 +225,23 @@ function SlotRow({ slot }: { slot: VendingSlot }) {
       <TableCell className="min-w-[180px]">
         <ProductPicker products={products} value={productRef} onChange={setProductRef} />
         <Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Display name (optional)" className="h-8 mt-1 text-xs" />
+        {/* Tablets and small laptops: the last three columns don't fit, so they sit here
+            instead. (Phones turn the table into cards, which already show those cells.) */}
+        <div className="mt-2 hidden md:flex xl:hidden items-center gap-3 flex-wrap">
+          <label className="flex items-center gap-2 text-xs">
+            <Switch checked={enabled} onCheckedChange={setEnabled} disabled={!productRef} /> On sale
+          </label>
+          <span className="text-xs">{membersSee}</span>
+          <Button size="sm" className="ml-auto" disabled={!dirty || priceBad || update.isPending} onClick={save}>Save</Button>
+        </div>
       </TableCell>
       <TableCell>
         <Input value={price} onChange={(e) => setPrice(e.target.value)} placeholder={selected ? selected.sellingPrice.toFixed(2) : "0.00"} className={`h-9 w-24 ${priceBad ? "border-red-500/60" : ""}`} inputMode="decimal" />
         {!price.trim() && selected && <p className="text-[11px] text-muted-foreground mt-0.5">uses ${selected.sellingPrice.toFixed(2)}</p>}
       </TableCell>
-      <TableCell><Switch checked={enabled} onCheckedChange={setEnabled} disabled={!productRef} /></TableCell>
-      <TableCell className="text-xs">{faulty ? <span className="text-red-400">{slot.stuckAt ? "set aside (stuck)" : "not for sale (fault)"}</span> : slot.enabled && slot.productRef ? (available > 0 ? <span className="text-green-400">{available} for sale</span> : <span className="text-muted-foreground">sold out</span>) : <span className="text-muted-foreground">hidden</span>}</TableCell>
-      <TableCell><Button size="sm" disabled={!dirty || priceBad || update.isPending} onClick={save}>Save</Button></TableCell>
+      <TableCell className="hidden xl:table-cell"><Switch checked={enabled} onCheckedChange={setEnabled} disabled={!productRef} /></TableCell>
+      <TableCell className="hidden xl:table-cell text-xs">{membersSee}</TableCell>
+      <TableCell className="hidden xl:table-cell"><Button size="sm" disabled={!dirty || priceBad || update.isPending} onClick={save}>Save</Button></TableCell>
     </TableRow>
   );
 }
@@ -425,7 +439,7 @@ export function VendingTab() {
               <p className="text-sm text-muted-foreground">No slots reported yet — press "Request slot report" on the Machine tab.</p>
             ) : (
               <Table>
-                <TableHeader><TableRow><TableHead>Slot</TableHead><TableHead>Type</TableHead><TableHead>Machine</TableHead><TableHead>Product</TableHead><TableHead>Price ($)</TableHead><TableHead>On sale</TableHead><TableHead>Members see</TableHead><TableHead></TableHead></TableRow></TableHeader>
+                <TableHeader><TableRow><TableHead>Slot</TableHead><TableHead>Type</TableHead><TableHead>Machine</TableHead><TableHead>Product</TableHead><TableHead>Price ($)</TableHead><TableHead className="hidden xl:table-cell">On sale</TableHead><TableHead className="hidden xl:table-cell">Members see</TableHead><TableHead className="hidden xl:table-cell"></TableHead></TableRow></TableHeader>
                 <TableBody>{orderedSlots.map((s) => <SlotRow key={`${s.machineId}-${s.slotNo}`} slot={s} />)}</TableBody>
               </Table>
             )}
