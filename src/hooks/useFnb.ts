@@ -86,6 +86,7 @@ export interface RedemptionCheck {
   canRedeem: boolean;
   eligibleProductIds: string[];
   eligibleCategories: string[];
+  eligibleRedeemable?: boolean; // every drink ticked "Free drink redeemable" (Regular membership)
   operatingDay: string;
 }
 

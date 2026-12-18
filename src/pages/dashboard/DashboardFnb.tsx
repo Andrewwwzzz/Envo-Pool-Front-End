@@ -350,11 +350,13 @@ export default function DashboardFnb() {
         {filteredMenu.map((product) => {
           const outOfStock = product.stock < Math.max(1, product.piecesPerUnit || 1);
           // Not just "has some free-drink benefit" — the item itself must be
-          // covered by the customer's own plan (by ID or category), or the
-          // button would show on items that fail as soon as they're confirmed.
-          const canRedeem = !!redemption?.canRedeem && !!product.isRedeemable && (
+          // covered by the customer's own plan, or the button would show on
+          // items that fail as soon as they're confirmed: any drink in a
+          // Staff-style plan's categories, or any ticked drink for Regular.
+          const canRedeem = !!redemption?.canRedeem && (
             (redemption.eligibleProductIds || []).includes(product._id) ||
-            (redemption.eligibleCategories || []).includes(product.category)
+            (redemption.eligibleCategories || []).includes(product.category) ||
+            (!!redemption.eligibleRedeemable && !!product.isRedeemable)
           );
 
           return (

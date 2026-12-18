@@ -1421,7 +1421,7 @@ export function FnbTab() {
             <div className="flex items-center justify-between">
               <div>
                 <Label className="text-sm">Free drink redeemable</Label>
-                <p className="text-xs text-muted-foreground">Membership perk eligible</p>
+                <p className="text-xs text-muted-foreground">Regular membership's daily free drink (Staff membership gets any drink)</p>
               </div>
               <Switch checked={form.isRedeemable} onCheckedChange={(v) => setForm({ ...form, isRedeemable: v })} />
             </div>
