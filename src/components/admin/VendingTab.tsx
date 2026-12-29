@@ -110,7 +110,7 @@ function MachineCard({ machine, counts, commands, slots }: { machine: VendingMac
                       <TableCell className="text-xs">{c.slotNo ?? "—"}</TableCell>
                       <TableCell><Badge className={`text-xs ${COMMAND_COLORS[c.status] ?? ""}`}>{c.status.replace("_", " ")}</Badge>{c.cancelReason && <p className="text-[11px] text-muted-foreground mt-0.5">{c.cancelReason}</p>}</TableCell>
                       <TableCell className="font-mono text-xs">{c.tradeNo}</TableCell>
-                      <TableCell>{c.status === "queued" && <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => cancel.mutate({ id: c._id })}>Cancel</Button>}</TableCell>
+                      <TableCell>{c.status === "queued" && <Button size="sm" variant="ghost" className="h-7 text-xs" loading={cancel.isPending && cancel.variables?.id === c._id} onClick={() => cancel.mutate({ id: c._id })}>Cancel</Button>}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -126,7 +126,7 @@ function MachineCard({ machine, counts, commands, slots }: { machine: VendingMac
           <p className="text-sm text-muted-foreground">The machine will drop whatever is in slot {confirmSlot} on its next poll (within ~3 s). Nobody is charged.</p>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmSlot(null)}>Cancel</Button>
-            <Button onClick={() => { if (confirmSlot !== null) testVend.mutate({ machineId: machine.machineId, slotNo: confirmSlot }); setConfirmSlot(null); setSlotInput(""); }}>Dispense</Button>
+            <Button loading={testVend.isPending} onClick={() => { if (confirmSlot !== null) testVend.mutate({ machineId: machine.machineId, slotNo: confirmSlot }); setConfirmSlot(null); setSlotInput(""); }}>Dispense</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -369,7 +369,7 @@ function SellCard({ machine, slots }: { machine: VendingMachineStatus; slots: Ve
         </div>
         {needsTable && selectedTable && <p className="text-xs text-muted-foreground">Added to Table {(selectedTable as { table_number: number | string }).table_number}'s bill — settled together when the table closes.</p>}
         <div className="flex items-center gap-3 flex-wrap">
-          <Button disabled={!canSell} onClick={submit}>
+          <Button disabled={!canSell} loading={sell.isPending} onClick={submit}>
             <Play className="h-3.5 w-3.5 mr-1" /> {sell.isPending ? "Sending…" : price != null ? `Dispense — ${payment === "free_membership" ? "free" : fmtCents(price)}` : "Dispense"}
           </Button>
           {!machine.online && <p className="text-xs text-muted-foreground">Machine is offline.</p>}

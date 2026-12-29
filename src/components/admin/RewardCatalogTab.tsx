@@ -268,7 +268,7 @@ export function RewardCatalogTab() {
                 )}
                 {!deleted && canEditConfig && (
                   <div className="flex gap-2 flex-shrink-0">
-                    <Button size="sm" variant="ghost" onClick={() => toggle.mutate({ id: item._id, isActive: item.isActive })}>
+                    <Button size="sm" variant="ghost" loading={toggle.isPending && toggle.variables?.id === item._id} onClick={() => toggle.mutate({ id: item._id, isActive: item.isActive })}>
                       {item.isActive ? <ToggleRight className="h-4 w-4 text-green-400" /> : <ToggleLeft className="h-4 w-4 text-muted-foreground" />}
                     </Button>
                     <Button size="sm" variant="outline" onClick={() => openEdit(item)}>

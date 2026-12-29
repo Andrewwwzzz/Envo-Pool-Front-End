@@ -194,7 +194,7 @@ export function MultiplierEventsTab() {
                   )}
                   {!deleted && canEditConfig && (
                     <div className="flex gap-2 flex-shrink-0">
-                      <Button size="sm" variant="ghost" onClick={() => toggle.mutate(event._id)}>
+                      <Button size="sm" variant="ghost" loading={toggle.isPending && toggle.variables === event._id} onClick={() => toggle.mutate(event._id)}>
                         {event.isActive ? <ToggleRight className="h-4 w-4 text-green-400" /> : <ToggleLeft className="h-4 w-4 text-muted-foreground" />}
                       </Button>
                       <Button size="sm" variant="outline" onClick={() => openEdit(event)}>

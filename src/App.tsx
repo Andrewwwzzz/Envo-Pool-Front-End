@@ -55,6 +55,7 @@ const PageLoading = () => (
   </div>
 );
 import AppUpdateBanner from "./components/AppUpdateBanner";
+import { SavingBar } from "./components/SavingBar";
 import { NotificationTapTracker } from "./components/NotificationTapTracker";
 
 // Legacy redirects â€” send old URLs to payment-verification (socket-driven)
@@ -64,7 +65,9 @@ const LegacyRedirect = () => {
   return <Navigate to={`/payment-verification${sessionId ? `?session_id=${sessionId}` : ""}`} replace />;
 };
 
-const queryClient = new QueryClient();
+// retry once (not 3× with back-off, ~7 s before an error shows); data under 10 s old counts as
+// fresh, so moving between pages doesn't reload it — saves still refresh what they change.
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 10_000 } } });
 
 const SocketProvider = ({ children }: { children: React.ReactNode }) => {
   useSocket();
@@ -79,6 +82,7 @@ const App = () => (
           <Toaster />
           <Sonner />
           <AppUpdateBanner />
+          <SavingBar />
           <BrowserRouter>
             <NotificationTapTracker />
             <RouteSeo />

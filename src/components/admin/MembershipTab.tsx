@@ -763,6 +763,7 @@ export default function MembershipTab() {
                         <Button
                           variant="ghost" size="icon"
                           title={planIsActive ? "Deactivate (hide from purchase)" : "Activate"}
+                          loading={toggleActive.isPending}
                           onClick={() => toggleActive.mutate({ id: planId, activate: !planIsActive })}
                         >
                           {planIsActive ? <CalendarOff className="h-4 w-4 text-muted-foreground" /> : <Plus className="h-4 w-4 text-green-500" />}

@@ -209,3 +209,8 @@
   .admin-main .overflow-x-auto:has(> table:not(.keep-table)),
   .admin-main .relative.w-full.overflow-auto:has(> table:not(.keep-table)) { overflow: visible; }
 }
+
+/* SavingBar — a segment sliding across the top while a save waits on the server */
+@keyframes saving-bar-slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+.saving-bar { animation: saving-bar-slide 1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .saving-bar { animation: none; width: 100%; opacity: 0.6; } }

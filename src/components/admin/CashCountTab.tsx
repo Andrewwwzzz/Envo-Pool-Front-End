@@ -514,6 +514,7 @@ function CashPayoutCard() {
         <Button
           className="w-full"
           disabled={!canSave}
+          loading={record.isPending}
           onClick={() => record.mutate(
             { body: { shiftType, amount: amountNum, reason: reason.trim(), ...(date ? { date } : {}) } },
             {

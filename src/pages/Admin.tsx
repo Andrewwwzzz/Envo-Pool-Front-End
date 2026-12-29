@@ -3219,14 +3219,14 @@ function CampaignsTab() {
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   {c.isDeleted ? (
-                    <Button size="sm" variant="outline" className="h-7 text-xs px-2" onClick={() => restore.mutate(c._id)}>Restore</Button>
+                    <Button size="sm" variant="outline" className="h-7 text-xs px-2" loading={restore.isPending && restore.variables === c._id} onClick={() => restore.mutate(c._id)}>Restore</Button>
                   ) : (
                     <>
                       <Switch checked={c.isActive} onCheckedChange={() => toggle.mutate(c._id)} />
                       <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-muted-foreground hover:text-accent" onClick={() => editingId === c._id ? setEditingId(null) : startEdit(c)}>
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
-                      <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive" onClick={() => remove.mutate(c._id)}>
+                      <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive" loading={remove.isPending && remove.variables === c._id} onClick={() => remove.mutate(c._id)}>
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
                     </>
