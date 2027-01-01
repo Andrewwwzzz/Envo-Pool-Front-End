@@ -299,12 +299,11 @@ export function usePlaceStaffCart() {
       tableName?: string;
       paymentMethod: "wallet" | "cash" | "paynow" | "charge_to_table";
       tableRefId?: string;
-      paynowGmailPaymentId?: string; // PayNow checked at the counter
     }) => {
       const res = await apiFetch("/api/fnb/orders/staff/batch", { method: "POST", body: JSON.stringify(body) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Failed to place order");
-      return data as { message: string; total: number; savings: number; paynowLink?: { linked: boolean; reason?: string; senderName?: string | null } | null };
+      return data as { message: string; total: number; savings: number };
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["fnb-orders-admin"] });

@@ -30,7 +30,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
 import { useRestoreRecord, useHardDelete, useAdminTables } from "@/hooks/useAdmin";
 import { PinDialog } from "@/components/admin/PinDialog";
-import { PaynowCounterCheck, paynowLinkNote } from "@/components/admin/PaynowCounterCheck";
+import { PaynowAfterCloseDialog, type PaynowAfterClose } from "@/components/admin/PaynowCounterCheck";
 
 // ─── Analytics hook (enhanced) ───────────────────────────────────────────────
 function useFnbAnalytics(day?: string) {
@@ -229,9 +229,9 @@ function PlaceOrderDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   const [cart, setCart] = useState<CartLine[]>([]);
   const [payment, setPayment] = useState<"charge_to_table" | "cash" | "paynow" | "wallet" | "free">("charge_to_table");
   const [submitting, setSubmitting] = useState(false);
-  // PayNow checked on the spot: when the dialog opened, and the bank transfer staff picked.
-  const [paynowSince, setPaynowSince] = useState<string | null>(null);
-  const [paynowPick, setPaynowPick] = useState<string | null>(null);
+  // PayNow: after the order is placed (amount fixed), wait for the bank transfer and confirm it.
+  const [checkoutStartedAt, setCheckoutStartedAt] = useState<string>(new Date().toISOString());
+  const [afterClose, setAfterClose] = useState<PaynowAfterClose | null>(null);
   const [sauceModalProduct, setSauceModalProduct] = useState<FnbProduct | null>(null);
   const [sauceChoice, setSauceChoice] = useState<"chilli" | "ketchup" | null>(null);
 
@@ -256,8 +256,7 @@ function PlaceOrderDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
       setCustomerSearch("");
       setCustomerId("");
       setCustomerName("");
-      setPaynowSince(new Date().toISOString());
-      setPaynowPick(null);
+      setCheckoutStartedAt(new Date().toISOString());
     }
   }, [open]);
 
@@ -346,10 +345,17 @@ function PlaceOrderDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
           ...(payment === "charge_to_table" ? { tableRefId: tableId } : {}),
           tableId: tableId || undefined,
           tableName: tableLabel,
-          ...(payment === "paynow" && paynowPick ? { paynowGmailPaymentId: paynowPick } : {}),
         });
-        const note = ((out.savings > 0 ? `Food bundle: −$${out.savings.toFixed(2)}.` : "") + paynowLinkNote(out.paynowLink)).trim();
-        toast({ title: out.message, description: note || undefined });
+        toast({ title: out.message, description: out.savings > 0 ? `Food bundle: −$${out.savings.toFixed(2)}` : undefined });
+        const placed = ((out as any).orders || []) as { _id: string }[];
+        if (payment === "paynow" && placed.length > 0 && out.total > 0) {
+          setAfterClose({
+            amount: out.total,
+            label: tableLabel ? `F&B order (${tableLabel})` : "F&B order",
+            since: checkoutStartedAt,
+            refs: placed.map((o) => ({ refType: "FnbOrder" as const, refId: String(o._id) })),
+          });
+        }
       }
       onOpenChange(false);
     } catch (err) {
@@ -360,6 +366,8 @@ function PlaceOrderDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   };
 
   return (
+    <>
+    <PaynowAfterCloseDialog pending={afterClose} onDone={() => setAfterClose(null)} />
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
@@ -505,9 +513,6 @@ function PlaceOrderDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
                 <Gift className="h-3.5 w-3.5 mr-1" />Free
               </Button>
             </div>
-            {payment === "paynow" && cart.length > 0 && (
-              <PaynowCounterCheck amount={total} since={paynowSince} selectedId={paynowPick} onSelect={setPaynowPick} />
-            )}
             {payment === "charge_to_table" && (
               <p className="text-xs text-muted-foreground">Added to Table {selectedTable?.table_number}'s bill — settled together when the table closes.</p>
             )}
@@ -525,7 +530,7 @@ function PlaceOrderDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button onClick={handleSubmit} disabled={cart.length === 0 || submitting}>
-            {submitting ? "Placing..." : payment === "paynow" && !paynowPick ? `Place Order — $${total.toFixed(2)} (PayNow not seen yet)` : `Place Order — $${total.toFixed(2)}`}
+            {submitting ? "Placing..." : `Place Order — $${total.toFixed(2)}`}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -553,6 +558,7 @@ function PlaceOrderDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
         </DialogContent>
       </Dialog>
     </Dialog>
+    </>
   );
 }
 

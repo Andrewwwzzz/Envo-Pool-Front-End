@@ -1,14 +1,16 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle2, Loader2, AlertTriangle } from "lucide-react";
-import { usePaynowIncoming, type IncomingPaynow } from "@/hooks/useAdmin";
+import { usePaynowIncoming, useConfirmCounterPaynow, type IncomingPaynow } from "@/hooks/useAdmin";
+import { useToast } from "@/hooks/use-toast";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { fmtTimeSG } from "@/lib/sgTime";
 import { cn } from "@/lib/utils";
 
-// PayNow at the counter, checked on the spot. While staff have PayNow picked,
-// this polls for bank transfers received since the dialog opened and shows who
-// paid. Picking one ties the bill to that transfer when it's closed, so it can't
-// be matched to the wrong payment later. Staff can still close without one —
-// it's then checked the usual way afterwards.
+// PayNow at the counter, checked on the spot. After a bill is closed as PayNow,
+// this polls for bank transfers received since checkout started and shows who
+// paid. Confirming one ties the bill to that transfer, so it can't be matched to
+// the wrong payment later. "Later" leaves it to be checked the usual way.
 
 const minsAgo = (iso: string) => {
   const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
@@ -41,13 +43,15 @@ export function PaynowCounterCheck({
   since,
   selectedId,
   onSelect,
+  forKeys = [],
 }: {
   amount: number;
   since: string | null;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  forKeys?: string[]; // the bill being confirmed ("TimerSession:<id>") — not counted as an earlier bill
 }) {
-  const { data, isError, isLoading } = usePaynowIncoming(amount, since, amount > 0);
+  const { data, isError, isLoading } = usePaynowIncoming(amount, since, amount > 0, forKeys);
   const matches = data?.matches ?? [];
   const others = data?.others ?? [];
   const exact = matches.filter((m) => m.exact);
@@ -125,10 +129,59 @@ export function PaynowCounterCheck({
   );
 }
 
-/** Toast text after closing: whether the bill got tied to the bank transfer. */
-export function paynowLinkNote(link: { linked: boolean; reason?: string; senderName?: string | null } | null | undefined): string {
-  if (!link) return "";
-  return link.linked
-    ? ` PayNow matched to ${link.senderName || "the bank transfer"}.`
-    : ` PayNow not matched (${link.reason || "unknown reason"}) — it'll be checked later.`;
+export type PaynowAfterClose = {
+  amount: number;
+  label: string; // e.g. "Table 3", "Book Now — Table 2", "F&B order"
+  since: string; // when staff started the checkout — the customer may pay before the bill is closed
+  refs: { refType: "TimerSession" | "Booking" | "FnbOrder"; refId: string }[];
+};
+
+// Pops up right after a bill is closed as PayNow. The amount is frozen by then,
+// so a running table's price can't creep up while staff wait for the bank.
+export function PaynowAfterCloseDialog({ pending, onDone }: { pending: PaynowAfterClose | null; onDone: () => void }) {
+  const { toast } = useToast();
+  const confirm = useConfirmCounterPaynow();
+  const [pick, setPick] = useState<string | null>(null);
+
+  useEffect(() => { setPick(null); }, [pending]);
+
+  const handleConfirm = () => {
+    if (!pending || !pick) return;
+    confirm.mutate(
+      { gmailPaymentId: pick, refs: pending.refs },
+      {
+        onSuccess: (out) => {
+          toast({ title: "PayNow confirmed", description: `${pending.label} — $${pending.amount.toFixed(2)} from ${out.senderName || "the customer"}.` });
+          onDone();
+        },
+        onError: (err: Error) => toast({ title: "Couldn't confirm the PayNow", description: err.message, variant: "destructive" }),
+      },
+    );
+  };
+
+  return (
+    <Dialog open={!!pending} onOpenChange={(o) => { if (!o) onDone(); }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>PayNow ${pending?.amount.toFixed(2)}</DialogTitle>
+          <DialogDescription>{pending?.label} is closed. Confirm the customer's PayNow when it shows up.</DialogDescription>
+        </DialogHeader>
+        {pending && (
+          <PaynowCounterCheck
+            amount={pending.amount}
+            since={pending.since}
+            selectedId={pick}
+            onSelect={setPick}
+            forKeys={pending.refs.map((r) => `${r.refType}:${r.refId}`)}
+          />
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={onDone}>Later</Button>
+          <Button onClick={handleConfirm} disabled={!pick || confirm.isPending}>
+            {confirm.isPending ? "Confirming…" : "Confirm payment"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }

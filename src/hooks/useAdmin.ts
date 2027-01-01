@@ -160,7 +160,6 @@ export function useBookTableNow() {
       pricingMode,
       discountReason,
       followsBookingId,
-      paynowGmailPaymentId,
     }: {
       tableId: string;
       durationMinutes: number;
@@ -175,7 +174,6 @@ export function useBookTableNow() {
       pricingMode: PricingMode;
       discountReason?: string;
       followsBookingId?: string | null; // Add Time: start when this booking ends
-      paynowGmailPaymentId?: string | null; // PayNow checked at the counter: the bank transfer staff saw arrive
     }) => {
       const res = await apiFetch(`/api/admin/tables/${tableId}/book-now`, {
         method: "POST",
@@ -192,7 +190,6 @@ export function useBookTableNow() {
           applyMembershipFreeMinutes: applyMembershipFreeMinutes !== false,
           promoCode: promoCode || null,
           followsBookingId: followsBookingId || null,
-          paynowGmailPaymentId: paynowGmailPaymentId || null,
         }),
       });
       if (!res.ok) {
@@ -453,7 +450,6 @@ export function useAdminTables() {
       applyMembershipFreeMinutes,
       pricingMode,
       discountReason,
-      paynowGmailPaymentId,
     }: {
       tableId: string;
       durationSeconds: number;
@@ -467,7 +463,6 @@ export function useAdminTables() {
       applyMembershipFreeMinutes?: boolean;
       pricingMode: PricingMode;
       discountReason?: string;
-      paynowGmailPaymentId?: string | null; // PayNow checked at the counter
     }) => {
       const res = await apiFetch(`/api/admin/tables/${tableId}/stop-timer`, {
         method: "POST",
@@ -483,7 +478,6 @@ export function useAdminTables() {
           allowNegative: !!allowNegative,
           applyMembershipDiscount: applyMembershipDiscount !== false,
           applyMembershipFreeMinutes: applyMembershipFreeMinutes !== false,
-          paynowGmailPaymentId: paynowGmailPaymentId || null,
         }),
       });
       if (!res.ok) {
@@ -1667,18 +1661,36 @@ export type IncomingPaynow = {
   possiblyForEarlierBill: boolean;
 };
 
-export function usePaynowIncoming(amount: number, since: string | null, enabled: boolean) {
+export function usePaynowIncoming(amount: number, since: string | null, enabled: boolean, forKeys: string[] = []) {
   return useQuery({
-    queryKey: ["paynow-incoming", amount, since],
+    queryKey: ["paynow-incoming", amount, since, forKeys.join(",")],
     enabled: enabled && amount > 0 && !!since,
     refetchInterval: 3000,
     refetchIntervalInBackground: false,
     queryFn: async () => {
-      const q = new URLSearchParams({ amount: amount.toFixed(2), since: since || "" });
+      const q = new URLSearchParams({ amount: amount.toFixed(2), since: since || "", for: forKeys.join(",") });
       const res = await apiFetch(`/api/transactions/paynow/incoming?${q}`);
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Could not check the bank");
       return data as { matches: IncomingPaynow[]; others: IncomingPaynow[]; instant: boolean };
+    },
+  });
+}
+
+// Right after a bill is closed as PayNow: tie it to the bank transfer staff saw arrive.
+export function useConfirmCounterPaynow() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: { gmailPaymentId: string; refs: { refType: "TimerSession" | "Booking" | "FnbOrder"; refId: string }[] }) => {
+      const res = await apiFetch("/api/transactions/paynow/counter-confirm", { method: "POST", body: JSON.stringify(body) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not save the bank match");
+      return data as { linked: boolean; senderName?: string | null };
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["paynow-incoming"] });
+      qc.invalidateQueries({ queryKey: ["admin-paynow-overrides"] });
+      qc.invalidateQueries({ queryKey: ["admin-gmail-payments"] });
     },
   });
 }
