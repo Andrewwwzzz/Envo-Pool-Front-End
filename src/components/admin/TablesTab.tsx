@@ -26,6 +26,7 @@ import { useCustomerActiveMembership } from "@/hooks/useMembership";
 import { useValidatePromo, PromoValidation } from "@/hooks/usePromo";
 import { MoveBookingDialog } from "@/components/admin/MoveBookingDialog";
 import { MoveTableDialog } from "@/components/admin/MoveTableDialog";
+import { PaynowCounterCheck, paynowLinkNote } from "@/components/admin/PaynowCounterCheck";
 import { ArrowRightLeft } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -1164,6 +1165,9 @@ function CloseTableDialog({
   const [allowNegative, setAllowNegative] = useState(false);
   const [applyMembershipDiscount, setApplyMembershipDiscount] = useState(true);
   const [applyMembershipFreeMinutes, setApplyMembershipFreeMinutes] = useState(true);
+  // PayNow checked on the spot: when the dialog opened, and the bank transfer staff picked.
+  const [paynowSince, setPaynowSince] = useState<string | null>(null);
+  const [paynowPick, setPaynowPick] = useState<string | null>(null);
   const { data: customers = [], isFetching: customersLoading } = useAdminCustomers(customerSearch.trim().length >= MIN_CUSTOMER_SEARCH ? customerSearch : "");
   const { data: pendingFnb = [] } = useTablePendingFnb(closeTarget);
   const fnbTotal = Math.round(pendingFnb.reduce((s, o: any) => s + o.totalPrice, 0) * 100) / 100;
@@ -1190,6 +1194,8 @@ function CloseTableDialog({
       setAllowNegative(false);
       setApplyMembershipDiscount(true);
       setApplyMembershipFreeMinutes(true);
+      setPaynowSince(new Date().toISOString());
+      setPaynowPick(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [closeTarget]);
@@ -1272,6 +1278,7 @@ function CloseTableDialog({
         allowNegative: effectiveAllowNegative,
         applyMembershipDiscount,
         applyMembershipFreeMinutes,
+        paynowGmailPaymentId: paymentMethod === "paynow" ? paynowPick : null,
       },
       {
         onSuccess: (data: any) => {
@@ -1292,7 +1299,7 @@ function CloseTableDialog({
             : "";
           toast({
             title: "Table closed",
-            description: `$${actualCost.toFixed(2)} ${methodLabel}.${memberNote}` + (fnbTotal > 0 ? ` (incl. $${fnbTotal.toFixed(2)} F&B)` : ""),
+            description: `$${actualCost.toFixed(2)} ${methodLabel}.${memberNote}` + (fnbTotal > 0 ? ` (incl. $${fnbTotal.toFixed(2)} F&B)` : "") + paynowLinkNote(data?.paynowLink),
           });
         },
         onError: (err: Error) => {
@@ -1384,6 +1391,9 @@ function CloseTableDialog({
                 Paid at the counter — doesn't touch any wallet, and counts toward Cash/PayNow Top-Ups.
               </p>
             )}
+            {paymentMethod === "paynow" && !priceLoading && (
+              <PaynowCounterCheck amount={finalCost} since={paynowSince} selectedId={paynowPick} onSelect={setPaynowPick} />
+            )}
           </div>
 
           {(
@@ -1432,7 +1442,7 @@ function CloseTableDialog({
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button variant="destructive" onClick={handleConfirm} disabled={stopTimer.isPending || priceLoading}>
-            {stopTimer.isPending ? "Closing..." : "Confirm & Close"}
+            {stopTimer.isPending ? "Closing..." : paymentMethod === "paynow" && !paynowPick ? "Close — PayNow not seen yet" : "Confirm & Close"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -1479,6 +1489,9 @@ function BookNowDialog({
   const [appliedPromo, setAppliedPromo] = useState<NonNullable<PromoValidation["promo"]> | null>(null);
   const [promoAppliedFor, setPromoAppliedFor] = useState<string | null>(null);
   const [autoApplied, setAutoApplied] = useState(false);
+  // PayNow checked on the spot: when the dialog opened, and the bank transfer staff picked.
+  const [paynowSince, setPaynowSince] = useState<string | null>(null);
+  const [paynowPick, setPaynowPick] = useState<string | null>(null);
   // A package code matched the duration but the server turned it down (e.g.
   // the booking runs past the code's time window) — shown so staff know why
   // the bundle price isn't there instead of it silently not applying.
@@ -1521,6 +1534,8 @@ function BookNowDialog({
       setAppliedPromo(null);
       setAutoApplied(false);
       setAutoSkipped(null);
+      setPaynowSince(new Date().toISOString());
+      setPaynowPick(null);
       dismissedAutoKey.current = null;
       autoTried.current = null;
     }
@@ -1694,6 +1709,7 @@ function BookNowDialog({
         applyMembershipFreeMinutes,
         promoCode: appliedPromo?.code || null,
         followsBookingId: follows?._id || null,
+        paynowGmailPaymentId: paymentMethod === "paynow" ? paynowPick : null,
       },
       {
         onSuccess: (data: any) => {
@@ -1703,7 +1719,8 @@ function BookNowDialog({
             title: follows ? `Time added — booked until ${fmtTimeSG(data?.booking?.endTime)}` : "Table booked",
             description: `${durationMinutes} min · $${Number(amount).toFixed(2)} ${methodLabel}.`
               + (data?.booking?.promoCode ? ` Promo ${data.booking.promoCode} applied.`
-                : sentPromo ? ` ${sentPromo} not used — the customer's membership gave a better price.` : ""),
+                : sentPromo ? ` ${sentPromo} not used — the customer's membership gave a better price.` : "")
+              + paynowLinkNote(data?.paynowLink),
           });
         },
         onError: (err: Error) => {
@@ -1879,6 +1896,9 @@ function BookNowDialog({
                 Paid at the counter — doesn't touch any wallet, and counts toward Cash/PayNow Top-Ups.
               </p>
             )}
+            {paymentMethod === "paynow" && !priceLoading && (
+              <PaynowCounterCheck amount={estimatedTotal} since={paynowSince} selectedId={paynowPick} onSelect={setPaynowPick} />
+            )}
           </div>
 
           <div className="space-y-2">
@@ -1925,7 +1945,7 @@ function BookNowDialog({
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button onClick={handleConfirm} disabled={bookTableNow.isPending || priceLoading}>
-            {bookTableNow.isPending ? "Booking..." : follows ? "Confirm & Add Time" : "Confirm & Book"}
+            {bookTableNow.isPending ? "Booking..." : paymentMethod === "paynow" && !paynowPick ? (follows ? "Add Time — PayNow not seen yet" : "Book — PayNow not seen yet") : follows ? "Confirm & Add Time" : "Confirm & Book"}
           </Button>
         </DialogFooter>
       </DialogContent>
