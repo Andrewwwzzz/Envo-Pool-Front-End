@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
+import { Gift } from "lucide-react";
 import paynowQr from "@/assets/paynow-qr.png";
 import { TopUpHistory, type TopUpRequestRow } from "./topup/TopUpHistory";
 import { TopUpStatus } from "./topup/TopUpStatus";
@@ -27,8 +28,8 @@ function usePromoInfo() {
     queryKey: ["topup-promo"],
     queryFn: async () => {
       const res = await apiFetch("/api/transactions/topup/promo");
-      if (!res.ok) return { active: false, validTo: null as string | null, tiers: [] as PromoTier[] };
-      return res.json() as Promise<{ active: boolean; validTo: string | null; tiers: PromoTier[] }>;
+      if (!res.ok) return { active: false, tiers: [] as PromoTier[] };
+      return res.json() as Promise<{ active: boolean; validTo: string; tiers: PromoTier[] }>;
     },
   });
 }
@@ -136,27 +137,14 @@ export default function TopUpWalletDialog({ open, onOpenChange, shortId }: {
     }
   };
 
-  const name = user?.kyc?.name || user?.name;
-  const balance = typeof user?.walletBalance === "number" ? user.walletBalance : undefined;
-  const bonusUntil = promo?.validTo
-    ? new Date(`${promo.validTo}T00:00:00+08:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "Asia/Singapore" })
-    : null;
-  const sectionLabel = "font-sans text-sm font-medium";
-  const quietLink = "text-sm text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline";
-
-  const amountField = (label: string) => (
-    <div className="space-y-2">
-      <label htmlFor="topup-amount" className={sectionLabel}>{label}</label>
-      <div className="relative">
-        <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-2xl text-muted-foreground">$</span>
-        <Input
-          id="topup-amount" type="number" inputMode="decimal" min={MIN_TOPUP} step="0.01" placeholder="0.00"
-          value={amount} onChange={(e) => setAmount(e.target.value)}
-          className="h-14 rounded-xl pl-9 text-2xl font-medium tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" aria-label="Amount"
-        />
-      </div>
-      {amount !== "" && !validAmount && <p className="text-sm text-destructive/90">Minimum top up is ${MIN_TOPUP}</p>}
-      {matchedTier && <p className="text-sm text-accent">Includes bonus {matchedTier.label}</p>}
+  const amountBox = (
+    <div className="relative">
+      <span className="absolute left-4 top-1/2 -translate-y-1/2 text-2xl font-semibold text-muted-foreground">$</span>
+      <Input
+        type="number" inputMode="decimal" min={MIN_TOPUP} step="0.01" placeholder="0"
+        value={amount} onChange={(e) => setAmount(e.target.value)}
+        className="h-14 pl-9 text-2xl font-semibold" aria-label="Amount"
+      />
     </div>
   );
 
@@ -166,101 +154,85 @@ export default function TopUpWalletDialog({ open, onOpenChange, shortId }: {
       <TopUpStatus
         request={watched}
         bonusLabel={tierFor(watched)}
-        balance={balance}
         onDone={() => handleClose(false)}
         onCancel={() => cancel(watched._id)}
         cancelling={cancellingId === watched._id}
       />
     );
   } else if (view === "cashDone") {
-    const id = shortId || user?.shortId;
     body = (
-      <div className="space-y-6">
-        <div className="rounded-xl border border-border/60 bg-muted/30 p-5">
-          <p className="text-sm text-muted-foreground">Pay at the counter</p>
-          <p className="mt-1 text-4xl font-medium tabular-nums tracking-tight">${amt.toFixed(2)}</p>
-          {matchedTier && <p className="mt-2 text-sm text-accent">Bonus {matchedTier.label}</p>}
-          {id && (
-            <div className="mt-5 flex items-center justify-between border-t border-border/60 pt-4 text-sm">
-              <span className="text-muted-foreground">Show staff your ID</span>
-              <span className="font-mono tabular-nums">#{id}</span>
-            </div>
-          )}
+      <div className="space-y-4">
+        <div className="rounded-lg border border-blue-500/30 bg-blue-500/5 p-4 space-y-2 text-sm">
+          <p>Go to the counter{shortId || user?.shortId ? <> with your ID <span className="font-mono font-bold">#{shortId || user?.shortId}</span></> : null} and pay <span className="font-bold">${amt.toFixed(2)}</span> in cash.</p>
+          <p className="text-muted-foreground">Staff will add it to your wallet once they've received it.</p>
+          {matchedTier && <p className="flex items-center gap-1.5 text-amber-400"><Gift className="h-3.5 w-3.5" /> You'll also get: {matchedTier.label}</p>}
         </div>
-        <p className="text-sm text-muted-foreground">Staff add it to your wallet as soon as they've received the cash.</p>
-        <Button className="h-12 w-full rounded-xl text-base" onClick={() => handleClose(false)}>Done</Button>
+        <Button className="w-full h-12" onClick={() => handleClose(false)}>Done</Button>
       </div>
     );
   } else if (view === "cash") {
     body = (
-      <div className="space-y-6">
-        {amountField("Cash you'll pay at the counter")}
-        <Button className="h-12 w-full rounded-xl text-base" disabled={!validAmount || submitting} loading={submitting} onClick={() => submit("cash")}>
+      <div className="space-y-4">
+        <p className="font-semibold">How much cash will you pay at the counter?</p>
+        {amountBox}
+        {matchedTier && <p className="flex items-center gap-1.5 text-sm text-amber-400"><Gift className="h-4 w-4" /> You'll also get: {matchedTier.label}</p>}
+        <Button className="w-full h-12 bg-blue-600 hover:bg-blue-700 text-white" disabled={!validAmount || submitting} loading={submitting} onClick={() => submit("cash")}>
           Request cash top-up
         </Button>
-        <div className="border-t border-border/60 pt-4 text-center">
-          <button type="button" className={quietLink} onClick={() => setView("pay")}>Pay by PayNow instead</button>
-        </div>
+        <button type="button" className="w-full text-sm text-muted-foreground hover:text-foreground" onClick={() => setView("pay")}>← Pay by PayNow instead</button>
       </div>
     );
   } else {
     body = (
-      <div className="space-y-6">
+      <div className="space-y-5">
         {pendingCash && (
-          <div className="flex items-center justify-between gap-4 rounded-xl border border-border/60 px-4 py-3 text-sm">
-            <span className="text-muted-foreground"><span className="tabular-nums text-foreground">${Number(pendingCash.amount).toFixed(2)}</span> cash top-up waiting at the counter</span>
-            <button className={`${quietLink} shrink-0 hover:text-destructive`} disabled={cancellingId === pendingCash._id} onClick={() => cancel(pendingCash._id)}>
-              {cancellingId === pendingCash._id ? "Cancelling…" : "Cancel"}
+          <div className="rounded-lg border border-blue-500/30 bg-blue-500/5 p-3 text-sm flex items-center justify-between gap-3">
+            <span>You have a ${Number(pendingCash.amount).toFixed(2)} cash top-up waiting at the counter.</span>
+            <button className="text-destructive text-xs hover:underline shrink-0" disabled={cancellingId === pendingCash._id} onClick={() => cancel(pendingCash._id)}>
+              {cancellingId === pendingCash._id ? "Cancelling…" : "Cancel it"}
             </button>
           </div>
         )}
 
-        <section className="space-y-4">
-          <div className="flex items-baseline justify-between">
-            <h3 className={sectionLabel}>Scan to pay</h3>
-            <span className="text-xs text-muted-foreground">PayNow</span>
+        <section className="space-y-3">
+          <p className="text-lg font-bold"><span className="text-green-500">1.</span> Scan and pay with PayNow</p>
+          <div className="flex justify-center">
+            <img src={paynowQr} alt="PayNow QR code" className="w-56 h-auto rounded-2xl" />
           </div>
-          <img src={paynowQr} alt="PayNow QR code" className="mx-auto h-auto w-52 rounded-2xl" />
-          <p className="text-center text-sm text-muted-foreground">
-            Pay from an account in your name{name ? <><br /><span className="text-foreground">{name}</span></> : null}
+          <p className="text-sm text-center text-muted-foreground">
+            Pay from a bank account in <span className="text-foreground font-medium">your own name{user?.kyc?.name || user?.name ? ` (${user?.kyc?.name || user?.name})` : ""}</span> so we can find it automatically.
           </p>
+          {tiers.length > 0 && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 space-y-2">
+              <p className="text-sm font-semibold flex items-center gap-1.5"><Gift className="h-4 w-4 text-amber-400" /> Bonus when you pay exactly:</p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {tiers.map((t) => (
+                  <button key={t.key} type="button" onClick={() => setAmount(String(t.amount))}
+                    className={`rounded-md border p-2 text-center transition-colors ${amt === t.amount ? "border-amber-500 bg-amber-500/15" : "border-border hover:border-amber-500/50"}`}>
+                    <div className="font-bold">${t.amount}</div>
+                    <div className="text-[11px] leading-tight text-amber-400">{t.label}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </section>
 
-        {tiers.length > 0 && (
-          <section className="space-y-2">
-            <div className="flex items-baseline justify-between">
-              <h3 className={sectionLabel}>Top-up bonus</h3>
-              <span className="text-xs text-muted-foreground">Pay the exact amount{bonusUntil ? ` · until ${bonusUntil}` : ""}</span>
-            </div>
-            <div className="divide-y divide-border/60 overflow-hidden rounded-xl border border-border/60">
-              {tiers.map((t) => {
-                const on = amt === t.amount;
-                return (
-                  <button
-                    key={t.key} type="button" onClick={() => setAmount(String(t.amount))} aria-pressed={on}
-                    className={`flex h-12 w-full items-center justify-between px-4 text-sm transition-colors ${on ? "bg-accent/10" : "hover:bg-muted/40"}`}
-                  >
-                    <span className="font-medium tabular-nums">${t.amount}</span>
-                    <span className={on ? "text-accent" : "text-muted-foreground"}>{t.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
-        <section className="space-y-4">
-          {amountField("Amount paid")}
+        <section className="space-y-3">
+          <p className="text-lg font-bold"><span className="text-green-500">2.</span> How much did you pay?</p>
+          {amountBox}
+          {amount !== "" && !validAmount && <p className="text-sm text-destructive">Minimum top up is ${MIN_TOPUP}.</p>}
+          {matchedTier && <p className="flex items-center gap-1.5 text-sm text-amber-400"><Gift className="h-4 w-4" /> You'll also get: {matchedTier.label}</p>}
           {validAmount && (
-            <Button className="h-12 w-full rounded-xl text-base" disabled={submitting} loading={submitting} onClick={() => submit("paynow")}>
-              I've made payment
+            <Button className="w-full h-14 text-lg bg-green-600 hover:bg-green-700 text-white" disabled={submitting} loading={submitting} onClick={() => submit("paynow")}>
+              I've made payment — ${amt.toFixed(2)}
             </Button>
           )}
         </section>
 
-        <div className="text-center">
-          <button type="button" className={quietLink} onClick={() => setView("cash")}>Pay cash at the counter instead</button>
-        </div>
+        <button type="button" className="w-full text-sm text-muted-foreground hover:text-foreground" onClick={() => setView("cash")}>
+          Paying cash at the counter instead?
+        </button>
 
         <TopUpHistory requests={requests} onCancel={cancel} cancellingId={cancellingId} />
       </div>
@@ -269,12 +241,10 @@ export default function TopUpWalletDialog({ open, onOpenChange, shortId }: {
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto" onOpenAutoFocus={(e) => e.preventDefault()}>
-        <DialogHeader className="space-y-1 text-left">
-          <DialogTitle>Top up</DialogTitle>
-          <DialogDescription className="tabular-nums">
-            {balance !== undefined ? `Wallet balance $${balance.toFixed(2)}` : "Add credit to your wallet"}
-          </DialogDescription>
+      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto" onOpenAutoFocus={(e) => e.preventDefault()}>
+        <DialogHeader>
+          <DialogTitle>Top Up Wallet</DialogTitle>
+          <DialogDescription className="sr-only">Pay by PayNow, then tell us how much you paid.</DialogDescription>
         </DialogHeader>
         {body}
       </DialogContent>

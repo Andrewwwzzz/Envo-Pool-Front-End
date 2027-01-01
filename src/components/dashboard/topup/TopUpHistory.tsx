@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Gift, ChevronDown } from "lucide-react";
+import { TOPUP_EXPIRED_BADGE_CLASS } from "@/lib/topUpStatus";
 
 export interface TopUpRequestRow {
   _id: string;
@@ -12,20 +14,23 @@ export interface TopUpRequestRow {
   rejectionReason?: string | null;
 }
 
-// A small dot carries the status colour; the words stay in the text colours.
-const STATUS: Record<string, { label: string; dot: string }> = {
-  approved: { label: "Added", dot: "bg-primary" },
-  pending: { label: "Waiting", dot: "bg-accent" },
-  rejected: { label: "Declined", dot: "bg-destructive/80" },
-  expired: { label: "Expired", dot: "bg-muted-foreground/50" },
-  cancelled: { label: "Cancelled", dot: "bg-muted-foreground/50" },
+const statusClass = (s?: string) => {
+  const v = String(s || "").toLowerCase();
+  if (v === "approved") return "bg-green-500/10 text-green-400 border-green-500/30";
+  if (v === "rejected") return "bg-destructive/10 text-destructive border-destructive/30";
+  if (v === "cancelled") return "bg-muted text-muted-foreground border-border";
+  if (v === "expired") return TOPUP_EXPIRED_BADGE_CLASS;
+  return "bg-yellow-500/20 text-yellow-400 border-yellow-500/30";
 };
-
-export const money = (n: number) => `$${Number(n || 0).toFixed(2)}`;
+const statusText = (s?: string) => {
+  const v = String(s || "pending").toLowerCase();
+  return v.charAt(0).toUpperCase() + v.slice(1);
+};
+const methodText = (m?: string | null) => (m === "cash" ? "Cash" : m === "paynow" ? "PayNow" : "—");
 
 export const formatSgt = (d: string) =>
   new Date(d).toLocaleString("en-GB", {
-    day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Singapore",
+    day: "2-digit", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Singapore",
   });
 
 /** Past top-ups, folded away so the pay screen stays short. */
@@ -37,51 +42,41 @@ export function TopUpHistory({ requests, onCancel, cancellingId }: {
   const [open, setOpen] = useState(false);
   if (!requests.length) return null;
   return (
-    <div className="border-t border-border/60 pt-4">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between text-sm text-muted-foreground transition-colors hover:text-foreground"
-      >
-        <span>Past top-ups</span>
-        <ChevronDown className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`} strokeWidth={1.5} />
+    <div className="pt-3 border-t border-border/50">
+      <button type="button" onClick={() => setOpen((v) => !v)} className="flex w-full items-center justify-between text-sm text-muted-foreground hover:text-foreground">
+        <span>My top-up history ({requests.length})</span>
+        <ChevronDown className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
-        <ul className="mt-3 max-h-64 divide-y divide-border/60 overflow-y-auto">
+        <div className="mt-2 space-y-1 max-h-60 overflow-y-auto">
           {requests.map((r) => {
-            const key = String(r.status || "pending").toLowerCase();
-            const s = STATUS[key] ?? STATUS.pending;
+            const pending = String(r.status || "").toLowerCase() === "pending";
             return (
-              <li key={r._id} className="flex items-start justify-between gap-4 py-3 text-sm">
+              <div key={r._id} className="flex items-start justify-between gap-3 py-2 text-sm border-b border-border/50 last:border-0">
                 <div className="min-w-0">
-                  <p className="tabular-nums font-medium">{money(r.amount)}</p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    {formatSgt(r.createdAt)} · {r.method === "cash" ? "Cash" : "PayNow"}
-                    {r.promoTier ? ` · $${r.promoTier} bonus` : ""}
-                  </p>
-                  {key === "rejected" && r.rejectionReason && (
-                    <p className="mt-1 text-xs text-destructive/90">{r.rejectionReason}</p>
+                  <p className="font-medium">${Number(r.amount || 0).toFixed(2)} <span className="text-xs text-muted-foreground font-normal">· {methodText(r.method)}</span></p>
+                  <p className="text-xs text-muted-foreground">{formatSgt(r.createdAt)}</p>
+                  {String(r.status).toLowerCase() === "rejected" && r.rejectionReason && (
+                    <p className="text-xs text-destructive mt-1">Reason: {r.rejectionReason}</p>
                   )}
                 </div>
-                <div className="flex shrink-0 flex-col items-end gap-1">
-                  <span className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} />
-                    {s.label}
-                  </span>
-                  {key === "pending" && (
-                    <button
-                      onClick={() => onCancel(r._id)}
-                      disabled={cancellingId === r._id}
-                      className="text-xs text-muted-foreground underline-offset-4 hover:text-destructive hover:underline disabled:opacity-50"
-                    >
+                <div className="flex flex-col items-end gap-1.5">
+                  <Badge variant="outline" className={statusClass(r.status)}>{statusText(r.status)}</Badge>
+                  {r.promoTier && (
+                    <Badge variant="outline" className="bg-amber-500/10 text-amber-400 border-amber-500/30 gap-1">
+                      <Gift className="h-2.5 w-2.5" /> ${r.promoTier} bonus
+                    </Badge>
+                  )}
+                  {pending && (
+                    <button onClick={() => onCancel(r._id)} disabled={cancellingId === r._id} className="text-xs text-destructive hover:underline disabled:opacity-50">
                       {cancellingId === r._id ? "Cancelling…" : "Cancel"}
                     </button>
                   )}
                 </div>
-              </li>
+              </div>
             );
           })}
-        </ul>
+        </div>
       )}
     </div>
   );
