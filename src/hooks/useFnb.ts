@@ -303,7 +303,7 @@ export function usePlaceStaffCart() {
       const res = await apiFetch("/api/fnb/orders/staff/batch", { method: "POST", body: JSON.stringify(body) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Failed to place order");
-      return data as { message: string; total: number; savings: number };
+      return data as { message: string; total: number; savings: number; orders?: { _id: string }[] };
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["fnb-orders-admin"] });

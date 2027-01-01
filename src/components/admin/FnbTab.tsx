@@ -347,7 +347,7 @@ function PlaceOrderDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
           tableName: tableLabel,
         });
         toast({ title: out.message, description: out.savings > 0 ? `Food bundle: −$${out.savings.toFixed(2)}` : undefined });
-        const placed = ((out as any).orders || []) as { _id: string }[];
+        const placed = out.orders ?? [];
         if (payment === "paynow" && placed.length > 0 && out.total > 0) {
           setAfterClose({
             amount: out.total,
