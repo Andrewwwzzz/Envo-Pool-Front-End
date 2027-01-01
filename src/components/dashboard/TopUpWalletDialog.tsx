@@ -1,14 +1,15 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
-import { TOPUP_EXPIRED_BADGE_CLASS } from "@/lib/topUpStatus";
+import { useAuth } from "@/contexts/AuthContext";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { Gift } from "lucide-react";
 import paynowQr from "@/assets/paynow-qr.png";
+import { TopUpHistory, type TopUpRequestRow } from "./topup/TopUpHistory";
+import { TopUpStatus } from "./topup/TopUpStatus";
 
 interface PromoTier {
   key: string;
@@ -17,6 +18,10 @@ interface PromoTier {
   bonusAmount: number;
   label: string;
 }
+
+const MIN_TOPUP = 10;
+const POLL_WHILE_CHECKING_MS = 4000;
+const POLL_IDLE_MS = 15000;
 
 function usePromoInfo() {
   return useQuery({
@@ -29,347 +34,219 @@ function usePromoInfo() {
   });
 }
 
-export default function TopUpWalletDialog({
-  open,
-  onOpenChange,
-  shortId,
-}: {
+const isPending = (r?: TopUpRequestRow) => String(r?.status || "").toLowerCase() === "pending";
+
+/**
+ * Top up by PayNow in two obvious moves: scan & pay, then say how much you paid.
+ * "I've made payment" only appears once an amount is entered; it records the request
+ * (which starts the bank check) and switches to a live status screen.
+ */
+export default function TopUpWalletDialog({ open, onOpenChange, shortId }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   shortId?: string;
 }) {
   const { toast } = useToast();
   const qc = useQueryClient();
-  const [amount, setAmount] = useState("");
-  const [method, setMethod] = useState<"paynow" | "cash" | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [cashConfirmation, setCashConfirmation] = useState<{ amount: number; promoLabel?: string } | null>(null);
-  const [paynowConfirmation, setPaynowConfirmation] = useState<{ amount: number; promoLabel?: string } | null>(null);
-  const [promoTier, setPromoTier] = useState<string | null>(null);
-
-  const [cancelling, setCancelling] = useState<string | null>(null);
+  const { user, refreshUser } = useAuth();
   const { data: promo } = usePromoInfo();
+  const tiers = promo?.active ? promo.tiers : [];
 
-  const { data: requests } = useQuery({
+  const [amount, setAmount] = useState("");
+  const [view, setView] = useState<"pay" | "cash" | "cashDone">("pay");
+  const [watchId, setWatchId] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const creditedRef = useRef<string | null>(null);
+
+  const { data: requests = [] } = useQuery({
     queryKey: ["my-topup-requests"],
-    queryFn: async () => {
+    queryFn: async (): Promise<TopUpRequestRow[]> => {
       const res = await apiFetch("/api/transactions/topup/my-requests");
       if (!res.ok) return [];
       const data = await res.json();
       return Array.isArray(data) ? data : data?.requests ?? [];
     },
-    refetchInterval: 15000,
+    enabled: open,
+    refetchInterval: (q) => {
+      const rows = (q.state.data as TopUpRequestRow[] | undefined) ?? [];
+      return rows.some((r) => isPending(r) && r.method === "paynow") ? POLL_WHILE_CHECKING_MS : POLL_IDLE_MS;
+    },
   });
 
-  const handleCancel = async (id: string) => {
-    setCancelling(id);
-    try {
-      const res = await apiFetch(`/api/transactions/topup/request/${id}`, { method: "DELETE" });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error || "Failed to cancel");
-      toast({ title: "Request cancelled" });
-      qc.invalidateQueries({ queryKey: ["my-topup-requests"] });
-    } catch (e: any) {
-      toast({ title: e?.message || "Failed to cancel", variant: "destructive" });
-    } finally {
-      setCancelling(null);
+  const pendingPaynow = requests.find((r) => isPending(r) && r.method === "paynow");
+  const pendingCash = requests.find((r) => isPending(r) && r.method === "cash");
+  const watched = watchId ? requests.find((r) => r._id === watchId) : undefined;
+
+  // Reopening while a PayNow payment is still being checked goes straight back to it.
+  useEffect(() => {
+    if (open && !watchId && pendingPaynow) setWatchId(pendingPaynow._id);
+  }, [open, watchId, pendingPaynow]);
+
+  // Credited: refresh the balance shown everywhere, once.
+  useEffect(() => {
+    if (watched?.status === "approved" && creditedRef.current !== watched._id) {
+      creditedRef.current = watched._id;
+      refreshUser().catch(() => {});
+      qc.invalidateQueries({ queryKey: ["wallet"] });
+      qc.invalidateQueries({ queryKey: ["walletHistory"] });
     }
-  };
+  }, [watched, refreshUser, qc]);
 
-  const resetState = () => { setAmount(""); setMethod(null); setCashConfirmation(null); setPromoTier(null); };
-  const handleClose = (v: boolean) => { if (!v) resetState(); onOpenChange(v); };
+  const amt = Number(amount);
+  const validAmount = Number.isFinite(amt) && amt >= MIN_TOPUP;
+  const matchedTier = tiers.find((t) => t.amount === amt);
+  const tierFor = (r?: TopUpRequestRow) => tiers.find((t) => t.key === r?.promoTier)?.label;
 
-  const selectPromoTier = (tier: PromoTier) => {
-    setAmount(String(tier.amount));
-    setPromoTier(tier.key);
-  };
-  const handleAmountChange = (v: string) => {
-    setAmount(v);
-    // Manually changing the amount away from the selected tier's value
-    // un-selects the promo — can't claim a $500 reward on a $200 top-up.
-    const selectedTier = promo?.tiers.find((t) => t.key === promoTier);
-    if (selectedTier && Number(v) !== selectedTier.amount) setPromoTier(null);
-  };
+  const reset = () => { setAmount(""); setView("pay"); setWatchId(null); };
+  const handleClose = (v: boolean) => { if (!v) reset(); onOpenChange(v); };
 
-  const handleSubmit = async () => {
-    const amt = Number(amount);
-    if (!amt || amt < 10) { toast({ title: "Minimum top up is $10", variant: "destructive" }); return; }
-    if (!method) { toast({ title: "Please select a payment method", variant: "destructive" }); return; }
+  const submit = async (method: "paynow" | "cash") => {
+    if (!validAmount) { toast({ title: `Minimum top up is $${MIN_TOPUP}`, variant: "destructive" }); return; }
     setSubmitting(true);
     try {
       const res = await apiFetch("/api/transactions/topup/request", {
         method: "POST",
-        body: JSON.stringify({ amount: amt, method, promoTier: promoTier || undefined }),
+        body: JSON.stringify({ amount: amt, method, promoTier: matchedTier?.key }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.message || data?.error || "Failed to submit request");
-      qc.invalidateQueries({ queryKey: ["my-topup-requests"] });
-      const selectedTier = promo?.tiers.find((t) => t.key === promoTier);
-      if (method === "cash") setCashConfirmation({ amount: amt, promoLabel: selectedTier?.label });
-      else setPaynowConfirmation({ amount: amt, promoLabel: selectedTier?.label });
+      if (!res.ok) throw new Error(data?.message || data?.error || "Failed to submit");
+      await qc.invalidateQueries({ queryKey: ["my-topup-requests"] });
+      if (method === "paynow") setWatchId(data.request?._id ?? null);
+      else setView("cashDone");
     } catch (e: any) {
-      toast({ title: e?.message || "Failed to submit request", variant: "destructive" });
+      toast({ title: e?.message || "Failed to submit", variant: "destructive" });
     } finally {
       setSubmitting(false);
     }
   };
 
-  const statusClass = (s: string) => {
-    const v = String(s || "").toLowerCase();
-    if (v === "approved") return "bg-green-500/10 text-green-400 border-green-500/30";
-    if (v === "rejected") return "bg-destructive/10 text-destructive border-destructive/30";
-    if (v === "cancelled") return "bg-muted text-muted-foreground border-border";
-    if (v === "expired") return TOPUP_EXPIRED_BADGE_CLASS;
-    return "bg-yellow-500/20 text-yellow-400 border-yellow-500/30";
-  };
-  const statusText = (s: string) => {
-    const v = String(s || "pending").toLowerCase();
-    return v.charAt(0).toUpperCase() + v.slice(1);
-  };
-  const methodBadgeClass = (m?: string | null) => {
-    const v = String(m || "").toLowerCase();
-    if (v === "cash") return "bg-blue-500/10 text-blue-400 border-blue-500/30";
-    if (v === "paynow") return "bg-purple-500/10 text-purple-400 border-purple-500/30";
-    return "bg-muted text-muted-foreground border-border";
-  };
-  const methodLabel = (m?: string | null) => {
-    const v = String(m || "").toLowerCase();
-    if (v === "cash") return "Cash";
-    if (v === "paynow") return "PayNow";
-    return "—";
+  const cancel = async (id: string) => {
+    setCancellingId(id);
+    try {
+      const res = await apiFetch(`/api/transactions/topup/request/${id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || "Failed to cancel");
+      toast({ title: "Top-up cancelled" });
+      await qc.invalidateQueries({ queryKey: ["my-topup-requests"] });
+      if (id === watchId) reset();
+    } catch (e: any) {
+      toast({ title: e?.message || "Failed to cancel", variant: "destructive" });
+    } finally {
+      setCancellingId(null);
+    }
   };
 
-  if (cashConfirmation) {
-    return (
-      <Dialog open={open} onOpenChange={handleClose}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Cash Top Up Requested</DialogTitle>
-            <DialogDescription>Please complete payment at the counter.</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
-            <div className="rounded-lg border border-blue-500/30 bg-blue-500/5 p-4 space-y-3 text-sm">
-              <p>
-                Please head to the counter with your Short ID{" "}
-                <span className="font-mono font-bold">#{shortId || "—"}</span> to pay{" "}
-                <span className="font-bold">${cashConfirmation.amount.toFixed(2)}</span>.
-              </p>
-              <p className="text-muted-foreground">Staff will credit your wallet once payment is received.</p>
-              {cashConfirmation.promoLabel && (
-                <p className="flex items-center gap-1.5 text-amber-400">
-                  <Gift className="h-3.5 w-3.5 shrink-0" /> You'll also receive: {cashConfirmation.promoLabel}
-                </p>
-              )}
-            </div>
-            <Button className="w-full" onClick={() => handleClose(false)}>Done</Button>
+  const amountBox = (
+    <div className="relative">
+      <span className="absolute left-4 top-1/2 -translate-y-1/2 text-2xl font-semibold text-muted-foreground">$</span>
+      <Input
+        type="number" inputMode="decimal" min={MIN_TOPUP} step="0.01" placeholder="0"
+        value={amount} onChange={(e) => setAmount(e.target.value)}
+        className="h-14 pl-9 text-2xl font-semibold" aria-label="Amount"
+      />
+    </div>
+  );
+
+  let body: ReactNode;
+  if (watched) {
+    body = (
+      <TopUpStatus
+        request={watched}
+        bonusLabel={tierFor(watched)}
+        onDone={() => handleClose(false)}
+        onCancel={() => cancel(watched._id)}
+        cancelling={cancellingId === watched._id}
+      />
+    );
+  } else if (view === "cashDone") {
+    body = (
+      <div className="space-y-4">
+        <div className="rounded-lg border border-blue-500/30 bg-blue-500/5 p-4 space-y-2 text-sm">
+          <p>Go to the counter{shortId || user?.shortId ? <> with your ID <span className="font-mono font-bold">#{shortId || user?.shortId}</span></> : null} and pay <span className="font-bold">${amt.toFixed(2)}</span> in cash.</p>
+          <p className="text-muted-foreground">Staff will add it to your wallet once they've received it.</p>
+          {matchedTier && <p className="flex items-center gap-1.5 text-amber-400"><Gift className="h-3.5 w-3.5" /> You'll also get: {matchedTier.label}</p>}
+        </div>
+        <Button className="w-full h-12" onClick={() => handleClose(false)}>Done</Button>
+      </div>
+    );
+  } else if (view === "cash") {
+    body = (
+      <div className="space-y-4">
+        <p className="font-semibold">How much cash will you pay at the counter?</p>
+        {amountBox}
+        {matchedTier && <p className="flex items-center gap-1.5 text-sm text-amber-400"><Gift className="h-4 w-4" /> You'll also get: {matchedTier.label}</p>}
+        <Button className="w-full h-12 bg-blue-600 hover:bg-blue-700 text-white" disabled={!validAmount || submitting} loading={submitting} onClick={() => submit("cash")}>
+          Request cash top-up
+        </Button>
+        <button type="button" className="w-full text-sm text-muted-foreground hover:text-foreground" onClick={() => setView("pay")}>← Pay by PayNow instead</button>
+      </div>
+    );
+  } else {
+    body = (
+      <div className="space-y-5">
+        {pendingCash && (
+          <div className="rounded-lg border border-blue-500/30 bg-blue-500/5 p-3 text-sm flex items-center justify-between gap-3">
+            <span>You have a ${Number(pendingCash.amount).toFixed(2)} cash top-up waiting at the counter.</span>
+            <button className="text-destructive text-xs hover:underline shrink-0" disabled={cancellingId === pendingCash._id} onClick={() => cancel(pendingCash._id)}>
+              {cancellingId === pendingCash._id ? "Cancelling…" : "Cancel it"}
+            </button>
           </div>
-        </DialogContent>
-      </Dialog>
+        )}
+
+        <section className="space-y-3">
+          <p className="text-lg font-bold"><span className="text-green-500">1.</span> Scan and pay with PayNow</p>
+          <div className="flex justify-center">
+            <img src={paynowQr} alt="PayNow QR code" className="w-56 h-auto rounded-2xl" />
+          </div>
+          <p className="text-sm text-center text-muted-foreground">
+            Pay from a bank account in <span className="text-foreground font-medium">your own name{user?.kyc?.name || user?.name ? ` (${user?.kyc?.name || user?.name})` : ""}</span> so we can find it automatically.
+          </p>
+          {tiers.length > 0 && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 space-y-2">
+              <p className="text-sm font-semibold flex items-center gap-1.5"><Gift className="h-4 w-4 text-amber-400" /> Bonus when you pay exactly:</p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {tiers.map((t) => (
+                  <button key={t.key} type="button" onClick={() => setAmount(String(t.amount))}
+                    className={`rounded-md border p-2 text-center transition-colors ${amt === t.amount ? "border-amber-500 bg-amber-500/15" : "border-border hover:border-amber-500/50"}`}>
+                    <div className="font-bold">${t.amount}</div>
+                    <div className="text-[11px] leading-tight text-amber-400">{t.label}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+
+        <section className="space-y-3">
+          <p className="text-lg font-bold"><span className="text-green-500">2.</span> How much did you pay?</p>
+          {amountBox}
+          {amount !== "" && !validAmount && <p className="text-sm text-destructive">Minimum top up is ${MIN_TOPUP}.</p>}
+          {matchedTier && <p className="flex items-center gap-1.5 text-sm text-amber-400"><Gift className="h-4 w-4" /> You'll also get: {matchedTier.label}</p>}
+          {validAmount && (
+            <Button className="w-full h-14 text-lg bg-green-600 hover:bg-green-700 text-white" disabled={submitting} loading={submitting} onClick={() => submit("paynow")}>
+              I've made payment — ${amt.toFixed(2)}
+            </Button>
+          )}
+        </section>
+
+        <button type="button" className="w-full text-sm text-muted-foreground hover:text-foreground" onClick={() => setView("cash")}>
+          Paying cash at the counter instead?
+        </button>
+
+        <TopUpHistory requests={requests} onCancel={cancel} cancellingId={cancellingId} />
+      </div>
     );
   }
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto" onOpenAutoFocus={(e) => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle>Top Up Wallet</DialogTitle>
-          <DialogDescription>Follow the steps below to top up your wallet.</DialogDescription>
+          <DialogDescription className="sr-only">Pay by PayNow, then tell us how much you paid.</DialogDescription>
         </DialogHeader>
-
-        <div className="space-y-5">
-          {promo?.active && promo.tiers.length > 0 && (
-            <div className="space-y-2">
-              <p className="text-sm font-semibold flex items-center gap-1.5">
-                <Gift className="h-4 w-4 text-amber-400" /> Top Up Bonus
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Top up exactly {promo.tiers.map((t) => `$${t.amount}`).join(", ").replace(/, ([^,]*)$/, " or $1")} and your bonus is added automatically — extra credit goes straight to your wallet, and the free membership appears in your Rewards tab for you to activate.
-              </p>
-              <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-                {promo.tiers.map((tier) => (
-                  <button
-                    key={tier.key}
-                    type="button"
-                    onClick={() => selectPromoTier(tier)}
-                    className={`rounded-lg border p-2.5 text-center transition-all ${
-                      promoTier === tier.key
-                        ? "border-amber-500 bg-amber-500/10 ring-2 ring-amber-500/30"
-                        : "border-border hover:border-amber-500/50 hover:bg-muted/50"
-                    }`}
-                  >
-                    <div className="font-bold text-sm">${tier.amount}</div>
-                    <div className="text-[10px] text-muted-foreground mt-1 leading-tight">{tier.label}</div>
-                  </button>
-                ))}
-              </div>
-              {promoTier && (
-                <p className="text-xs text-amber-400">
-                  Selected — top up exactly ${promo.tiers.find((t) => t.key === promoTier)?.amount} to receive this reward.
-                </p>
-              )}
-            </div>
-          )}
-
-          <div className="space-y-2">
-            <p className="text-sm font-semibold">Step 1 — Choose Payment Method</p>
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setMethod("paynow")}
-                className={`rounded-lg border p-4 text-left transition-all ${
-                  method === "paynow"
-                    ? "border-purple-500 bg-purple-500/10 ring-2 ring-purple-500/30"
-                    : "border-border hover:border-purple-500/50 hover:bg-muted/50"
-                }`}
-              >
-                <div className="text-2xl mb-1">🏦</div>
-                <div className="font-semibold">PayNow</div>
-                <div className="text-xs text-muted-foreground">Scan QR code to transfer</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => setMethod("cash")}
-                className={`rounded-lg border p-4 text-left transition-all ${
-                  method === "cash"
-                    ? "border-blue-500 bg-blue-500/10 ring-2 ring-blue-500/30"
-                    : "border-border hover:border-blue-500/50 hover:bg-muted/50"
-                }`}
-              >
-                <div className="text-2xl mb-1">💵</div>
-                <div className="font-semibold">Cash</div>
-                <div className="text-xs text-muted-foreground">Pay at the counter</div>
-              </button>
-            </div>
-          </div>
-
-          {method === "paynow" && (
-            <div className="space-y-3">
-              <div className="flex justify-center">
-                <img src={paynowQr} alt="PayNow QR code" className="w-64 h-auto block rounded-2xl" />
-              </div>
-              <div className="rounded-lg border border-purple-500/30 bg-purple-500/5 p-3 text-xs text-muted-foreground space-y-1">
-                <p>
-                  Pay using the <span className="text-foreground font-medium">PayNow account name registered to your profile</span> — your wallet will be credited automatically once the payment is detected, usually within <span className="text-foreground font-medium">1 minute</span>.
-                </p>
-                <p>No reference number needed.</p>
-              </div>
-            </div>
-          )}
-
-          {method && (
-            <div className="space-y-2">
-              <p className="text-sm font-semibold">
-                Step 2 — {method === "cash" ? "Confirm Amount" : "Confirm Your Request"}
-              </p>
-              <Input
-                type="number"
-                min={10}
-                step="1"
-                placeholder="Amount (minimum $10)"
-                value={amount}
-                onChange={(e) => handleAmountChange(e.target.value)}
-              />
-              <Button
-                onClick={handleSubmit}
-                disabled={submitting}
-                className={`w-full text-white ${
-                  method === "cash" ? "bg-blue-600 hover:bg-blue-700" : "bg-green-600 hover:bg-green-700"
-                }`}
-              >
-                {method === "cash" ? "Request Cash Top Up" : "I've Made Payment — Submit Request"}
-              </Button>
-            </div>
-          )}
-
-          <div className="pt-2 border-t border-border/50">
-            <p className="text-sm font-medium mb-2">My Top Up History</p>
-            {!requests?.length ? (
-              <p className="text-muted-foreground text-sm">No top up requests yet.</p>
-            ) : (
-              <div className="space-y-2 max-h-60 overflow-y-auto">
-                {requests.map((r: any) => (
-                  <div key={r._id || r.id} className="flex items-start justify-between text-sm py-2 border-b border-border/50 last:border-0 gap-3">
-                    <div className="min-w-0">
-                      <p className="font-medium">${Number(r.amount || 0).toFixed(2)}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {new Date(r.createdAt || r.created_at).toLocaleString("en-GB", {
-                          day: "2-digit", month: "short", year: "numeric",
-                          hour: "numeric", minute: "2-digit", hour12: true,
-                          timeZone: "Asia/Singapore",
-                        })}
-                      </p>
-                      {String(r.status || "").toLowerCase() === "rejected" && r.rejectionReason && (
-                        <p className="text-xs text-destructive mt-1">Reason: {r.rejectionReason}</p>
-                      )}
-                    </div>
-                    <div className="flex flex-col items-end gap-1.5">
-                      <Badge variant="outline" className={statusClass(r.status)}>
-                        {statusText(r.status)}
-                      </Badge>
-                      {r.method && (
-                        <Badge variant="outline" className={methodBadgeClass(r.method)}>
-                          {methodLabel(r.method)}
-                        </Badge>
-                      )}
-                      {r.promoTier && (
-                        <Badge variant="outline" className="bg-amber-500/10 text-amber-400 border-amber-500/30 gap-1">
-                          <Gift className="h-2.5 w-2.5" /> ${r.promoTier} tier
-                        </Badge>
-                      )}
-                      {String(r.status || "").toLowerCase() === "pending" && (
-                        <button
-                          onClick={() => handleCancel(r._id || r.id)}
-                          disabled={cancelling === (r._id || r.id)}
-                          className="text-xs text-destructive hover:underline disabled:opacity-50"
-                        >
-                          {cancelling === (r._id || r.id) ? "Cancelling…" : "Cancel"}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <Dialog
-          open={!!paynowConfirmation}
-          onOpenChange={(v) => { if (!v) { setPaynowConfirmation(null); resetState(); } }}
-        >
-          <DialogContent className="max-w-md">
-            <DialogHeader>
-              <DialogTitle>Request Submitted</DialogTitle>
-              <DialogDescription>Thanks! We've received your top up request.</DialogDescription>
-            </DialogHeader>
-            <div className="space-y-4">
-              <div className="rounded-lg border border-purple-500/30 bg-purple-500/5 p-4 text-sm space-y-2">
-                <p>
-                  Your PayNow top up of{" "}
-                  <span className="font-bold">${paynowConfirmation?.amount.toFixed(2)}</span>{" "}
-                  is being matched against your payment automatically.
-                </p>
-                <p className="text-muted-foreground">
-                  This usually completes within <span className="text-foreground font-medium">1 minute</span> once your payment is made under your registered name. If it hasn't gone through after <span className="text-foreground font-medium">5 minutes</span>, please contact our admin.
-                </p>
-                {paynowConfirmation?.promoLabel && (
-                  <p className="flex items-center gap-1.5 text-amber-400">
-                    <Gift className="h-3.5 w-3.5 shrink-0" /> You'll also receive: {paynowConfirmation.promoLabel}
-                  </p>
-                )}
-              </div>
-              <Button
-                asChild
-                className="w-full bg-green-600 hover:bg-green-700 text-white"
-                onClick={() => { setPaynowConfirmation(null); resetState(); }}
-              >
-                <a href="https://wa.me/6587627064" target="_blank" rel="noopener noreferrer">
-                  Contact Admin on WhatsApp
-                </a>
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
+        {body}
       </DialogContent>
     </Dialog>
   );
