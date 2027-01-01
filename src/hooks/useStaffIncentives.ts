@@ -29,9 +29,17 @@ export interface StaffIncentiveRow {
   [key: IncentiveKey]: number | string;
 }
 
+/** A bonus counted by hand at month end (e.g. Google reviews) — shown on the card, not in the table. */
+export interface IncentiveNote {
+  key: string;
+  bonus: number;
+  text: string;
+}
+
 export interface StaffIncentives {
   month: string;
   rules: IncentiveRule[];
+  notes?: IncentiveNote[];
   staff: StaffIncentiveRow[];
   items: IncentiveItem[];
   totalBonus: number;

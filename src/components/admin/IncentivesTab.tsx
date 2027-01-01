@@ -51,6 +51,7 @@ export default function IncentivesTab() {
         <CardContent>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 text-sm">
             {rules.map((r) => <Rule key={r.key} amount={r.bonus} text={r.text} />)}
+            {(data?.notes ?? []).map((n) => <Rule key={n.key} amount={n.bonus} text={n.text} />)}
             <p className="text-xs text-muted-foreground self-center">Customers' own online top-ups and bookings don't count. Cancelled bookings and deleted memberships drop off automatically.</p>
           </div>
         </CardContent>
@@ -143,7 +144,7 @@ export default function IncentivesTab() {
 function Rule({ amount, text }: { amount: number; text: string }) {
   return (
     <div className="flex items-start gap-3 rounded-md border border-border px-3 py-2">
-      <span className="font-semibold text-primary tabular-nums">${amount}</span>
+      <span className="font-semibold text-primary tabular-nums">${Number.isInteger(amount) ? amount : amount.toFixed(2)}</span>
       <span className="text-muted-foreground">{text}</span>
     </div>
   );
